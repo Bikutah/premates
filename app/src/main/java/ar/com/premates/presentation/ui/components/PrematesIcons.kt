@@ -1,0 +1,58 @@
+package ar.com.premates.presentation.ui.components
+
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.PeopleAlt
+import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import ar.com.premates.R
+
+// ── Logo de la app (drawable personalizado) ───────────────────────────
+@Composable
+fun PrematesLogoIcon(
+    modifier: Modifier = Modifier,
+    onPrimaryColor: Color = Color.Unspecified,
+    primaryColor: Color = Color.Unspecified
+) {
+    Icon(
+        painter = painterResource(R.drawable.ic_logo_premates),
+        contentDescription = null,
+        modifier = modifier,
+        tint = Color.Unspecified  // preserva los colores del XML
+    )
+}
+
+// ── Todos los demás iconos — Material Design Icons ────────────────────
+object PrematesIcons {
+
+    // Login / Auth
+    val Riot          = Icons.Filled.SportsEsports
+    val Google        = Icons.Filled.AccountCircle
+
+    // Navegación inferior
+    val Home          = Icons.Filled.Home
+    val Live          = Icons.Filled.Sensors
+    val Nearby        = Icons.Filled.PeopleAlt
+    val Meta          = Icons.Filled.EmojiEvents
+
+    // Acciones comunes
+    val Search        = Icons.Outlined.Search
+    val ArrowBack     = Icons.AutoMirrored.Filled.ArrowBack
+    val Close         = Icons.Filled.Close
+    val More          = Icons.Filled.MoreHoriz
+    val Notifications = Icons.Outlined.Notifications
+    val Tune          = Icons.Filled.Tune
+}
