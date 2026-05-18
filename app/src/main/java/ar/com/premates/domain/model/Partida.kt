@@ -1,4 +1,4 @@
-package ar.com.premates.domain.model.historial
+package ar.com.premates.domain.model
 
 data class Partida(
     val campeon: String,

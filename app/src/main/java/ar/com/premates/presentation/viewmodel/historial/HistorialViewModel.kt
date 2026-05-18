@@ -1,7 +1,7 @@
 package ar.com.premates.ui.historial
 
 import androidx.lifecycle.ViewModel
-import ar.com.premates.domain.model.historial.Partida
+import ar.com.premates.domain.model.Partida
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
