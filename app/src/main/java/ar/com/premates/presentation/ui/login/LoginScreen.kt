@@ -2,35 +2,56 @@ package ar.com.premates.presentation.ui.login
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.material3.Icon
-import ar.com.premates.presentation.ui.components.ButtonVariant
-import ar.com.premates.presentation.ui.components.PrematesButton
-import ar.com.premates.presentation.ui.components.PrematesIcons
-import ar.com.premates.presentation.ui.components.PrematesLogoIcon
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import ar.com.premates.presentation.ui.components.*
+import ar.com.premates.presentation.viewmodel.LoginUiState
+import ar.com.premates.presentation.viewmodel.LoginViewModel
 
 @Composable
-fun LoginScreen(onLoginSuccess: () -> Unit) {
-    val primary   = MaterialTheme.colorScheme.primary
-    val tertiary  = MaterialTheme.colorScheme.tertiary
-    val onPrimary = MaterialTheme.colorScheme.onPrimary
+fun LoginScreen(
+    onLoginSuccess: () -> Unit,
+    viewModel: LoginViewModel = viewModel()
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(uiState) {
+        if (uiState is LoginUiState.Success) onLoginSuccess()
+    }
+
+    var usuario     by remember { mutableStateOf("") }
+    var password    by remember { mutableStateOf("") }
+    var passVisible by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+
+    val primary  = MaterialTheme.colorScheme.primary
+    val tertiary = MaterialTheme.colorScheme.tertiary
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -42,10 +63,7 @@ fun LoginScreen(onLoginSuccess: () -> Unit) {
                 .drawBehind {
                     drawRect(
                         brush = Brush.radialGradient(
-                            colors = listOf(
-                                primary.copy(alpha = 0.18f),
-                                primary.copy(alpha = 0f)
-                            ),
+                            colors = listOf(primary.copy(alpha = 0.18f), primary.copy(alpha = 0f)),
                             center = Offset(size.width * 0.3f, size.height * 0.2f),
                             radius = size.width * 0.9f
                         )
@@ -58,7 +76,6 @@ fun LoginScreen(onLoginSuccess: () -> Unit) {
                     .padding(horizontal = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Espaciador superior — centra el hero en pantalla
                 Spacer(Modifier.weight(1f))
 
                 // ── Hero ──────────────────────────────────────────────────
@@ -78,14 +95,10 @@ fun LoginScreen(onLoginSuccess: () -> Unit) {
                             )
                         }
                 ) {
-                    PrematesLogoIcon(
-                        modifier       = Modifier.size(64.dp),
-                        onPrimaryColor = onPrimary,
-                        primaryColor   = primary
-                    )
+                    PrematesLogoIcon(modifier = Modifier.size(64.dp))
                 }
 
-                Spacer(Modifier.height(32.dp))
+                Spacer(Modifier.height(24.dp))
 
                 Text(
                     text  = "PREMATES",
@@ -96,54 +109,83 @@ fun LoginScreen(onLoginSuccess: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(4.dp))
 
                 Text(
-                    text      = "Tu compañero de invocador.\nStats, partidas y meta en tiempo real.",
-                    style     = MaterialTheme.typography.bodyLarge,
+                    text      = "Tu compañero de invocador",
+                    style     = MaterialTheme.typography.bodyMedium,
                     color     = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
 
-                // Espaciador inferior — empuja los botones hacia el fondo
                 Spacer(Modifier.weight(1f))
 
-                // ── Actions ───────────────────────────────────────────────
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(bottom = 8.dp)
-                ) {
-                    PrematesButton(
-                        text        = "Continuar con Riot",
-                        onClick     = onLoginSuccess,
-                        modifier    = Modifier.fillMaxWidth(),
-                        variant     = ButtonVariant.Filled,
-                        tall        = true,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = PrematesIcons.Riot,
-                                contentDescription = null,
-                                modifier = Modifier.size(22.dp),
-                                tint = onPrimary
-                            )
-                        }
+                // ── Formulario ────────────────────────────────────────────
+                PrematesTextField(
+                    value         = usuario,
+                    onValueChange = { usuario = it },
+                    label         = "Usuario",
+                    modifier      = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(
+                        onNext = { focusManager.moveFocus(FocusDirection.Down) }
                     )
-                    PrematesButton(
-                        text        = "Continuar con Google",
-                        onClick     = onLoginSuccess,
-                        modifier    = Modifier.fillMaxWidth(),
-                        variant     = ButtonVariant.Outlined,
-                        tall        = true,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = PrematesIcons.Google,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                                tint = MaterialTheme.colorScheme.primary
+                )
+
+                Spacer(Modifier.height(12.dp))
+
+                PrematesTextField(
+                    value         = password,
+                    onValueChange = { password = it },
+                    label         = "Contraseña",
+                    modifier      = Modifier.fillMaxWidth(),
+                    visualTransformation = if (passVisible)
+                        VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction    = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            focusManager.clearFocus()
+                            viewModel.login(usuario, password)
+                        }
+                    ),
+                    trailingIcon = {
+                        PrematesIconButton(onClick = { passVisible = !passVisible }) {
+                            androidx.compose.material3.Icon(
+                                imageVector = if (passVisible)
+                                    PrematesIcons.VisibilityOff else PrematesIcons.Visibility,
+                                contentDescription = if (passVisible) "Ocultar" else "Mostrar"
                             )
                         }
+                    }
+                )
+
+                // ── Error ─────────────────────────────────────────────────
+                if (uiState is LoginUiState.Error) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text     = (uiState as LoginUiState.Error).mensaje,
+                        style    = MaterialTheme.typography.labelMedium,
+                        color    = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
+
+                Spacer(Modifier.height(20.dp))
+
+                // ── Botón principal ───────────────────────────────────────
+                PrematesButton(
+                    text     = "Ingresar",
+                    onClick  = {
+                        focusManager.clearFocus()
+                        viewModel.login(usuario, password)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    variant  = ButtonVariant.Filled,
+                    tall     = true
+                )
 
                 // ── Términos ──────────────────────────────────────────────
                 Text(
@@ -162,7 +204,7 @@ fun LoginScreen(onLoginSuccess: () -> Unit) {
                     textAlign = TextAlign.Center,
                     modifier  = Modifier
                         .fillMaxWidth()
-                        .padding(top = 8.dp, bottom = 16.dp)
+                        .padding(top = 12.dp, bottom = 16.dp)
                 )
             }
         }

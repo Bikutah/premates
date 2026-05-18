@@ -11,6 +11,8 @@ import androidx.compose.material.icons.filled.PeopleAlt
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
@@ -55,4 +57,6 @@ object PrematesIcons {
     val More          = Icons.Filled.MoreHoriz
     val Notifications = Icons.Outlined.Notifications
     val Tune          = Icons.Filled.Tune
+    val Visibility    = Icons.Filled.Visibility
+    val VisibilityOff = Icons.Filled.VisibilityOff
 }
