@@ -1,4 +1,4 @@
-package ar.com.premates.ui.login
+package ar.com.premates.presentation.ui.login
 
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -10,8 +10,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
 import ar.com.premates.R
 import ar.com.premates.databinding.FragmentLoginBinding
-import ar.com.premates.viewmodel.login.LoginUiState
-import ar.com.premates.viewmodel.login.LoginViewModel
+import ar.com.premates.presentation.viewmodel.login.LoginUiState
+import ar.com.premates.presentation.viewmodel.login.LoginViewModel
 import kotlinx.coroutines.launch
 
 class LoginFragment : Fragment() {

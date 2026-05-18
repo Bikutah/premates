@@ -1,4 +1,4 @@
-package ar.com.premates.ui.historial
+package ar.com.premates.presentation.ui.historial
 
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -12,7 +12,8 @@ import androidx.recyclerview.widget.RecyclerView
 import ar.com.premates.R
 import ar.com.premates.databinding.FragmentHistorialBinding
 import ar.com.premates.databinding.ItemPartidaBinding
-import ar.com.premates.model.historial.Partida
+import ar.com.premates.domain.model.historial.Partida
+import ar.com.premates.ui.historial.HistorialViewModel
 import kotlinx.coroutines.launch
 
 class HistorialFragment : Fragment() {

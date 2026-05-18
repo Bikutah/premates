@@ -1,4 +1,4 @@
-package ar.com.premates.viewmodel.login
+package ar.com.premates.presentation.viewmodel.login
 
 import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.flow.MutableStateFlow

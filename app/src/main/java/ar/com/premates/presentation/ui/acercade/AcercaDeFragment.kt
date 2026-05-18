@@ -1,4 +1,4 @@
-package ar.com.premates.ui.acercade
+package ar.com.premates.presentation.ui.acercade
 
 import android.os.Bundle
 import android.view.LayoutInflater
