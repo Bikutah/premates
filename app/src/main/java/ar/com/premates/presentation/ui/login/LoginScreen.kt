@@ -70,6 +70,11 @@ fun LoginScreen(
                     )
                 }
         ) {
+            if (uiState is LoginUiState.Loading) {
+                PrematesLoaderScreen()
+                return@Box
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -83,8 +88,8 @@ fun LoginScreen(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(112.dp)
-                        .shadow(elevation = 6.dp, shape = RoundedCornerShape(28.dp), clip = false)
-                        .clip(RoundedCornerShape(28.dp))
+                        .shadow(elevation = 6.dp, shape = RoundedCornerShape(4.dp), clip = false)
+                        .clip(RoundedCornerShape(4.dp))
                         .drawBehind {
                             drawRect(
                                 brush = Brush.linearGradient(

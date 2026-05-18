@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import ar.com.premates.presentation.ui.home.HomeScreen
 import ar.com.premates.presentation.ui.login.LoginScreen
 import ar.com.premates.presentation.ui.theme.PrematesTheme
 
@@ -29,7 +30,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     composable("home") {
-                        // HomeScreen — próximo paso
+                        HomeScreen()
                     }
                 }
             }
