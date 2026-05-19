@@ -7,7 +7,10 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PeopleAlt
 import androidx.compose.material.icons.filled.Sensors
@@ -61,6 +64,9 @@ object PrematesIcons {
     val ArrowBack     = Icons.AutoMirrored.Filled.ArrowBack
     val ChevronRight  = Icons.AutoMirrored.Filled.KeyboardArrowRight
     val Close         = Icons.Filled.Close
+    val ExpandMore    = Icons.Filled.ExpandMore
+    val ExpandLess    = Icons.Filled.ExpandLess
+    val Logout        = Icons.AutoMirrored.Filled.ExitToApp
     val More          = Icons.Filled.MoreHoriz
     val Notifications = Icons.Outlined.Notifications
     val TrendingUp    = Icons.Filled.TrendingUp

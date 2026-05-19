@@ -4,10 +4,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -24,35 +24,18 @@ fun HomeScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    Column(
-        Modifier
+    Box(
+        modifier = Modifier
             .padding(padding)
             .fillMaxSize()
     ) {
-        PrematesTopBar(
-            title = {
-                Text("Premates", style = MaterialTheme.typography.titleLarge)
-            },
-            navigationIcon = {
-                PrematesIconButton(onClick = {}) {
-                    Icon(PrematesIcons.Search, contentDescription = "Buscar")
-                }
-            },
-            actions = {
-                PrematesIconButton(onClick = {}) {
-                    Icon(PrematesIcons.Notifications, contentDescription = "Notificaciones")
-                }
-            }
-        )
-        Box(modifier = Modifier.weight(1f)) {
-            when (val state = uiState) {
-                is HomeUiState.Loading -> PrematesLoaderScreen()
-                is HomeUiState.Success -> HomeContent(state.perfil)
-                is HomeUiState.Error   -> HomeError(
-                    mensaje = state.mensaje,
-                    onRetry = { viewModel.cargarPerfil() }
-                )
-            }
+        when (val state = uiState) {
+            is HomeUiState.Loading -> PrematesLoaderScreen()
+            is HomeUiState.Success -> HomeContent(state.perfil)
+            is HomeUiState.Error   -> HomeError(
+                mensaje = state.mensaje,
+                onRetry = { viewModel.cargarPerfil() }
+            )
         }
     }
 }
@@ -71,12 +54,8 @@ private fun HomeContent(perfil: Perfil) {
         modifier       = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 16.dp)
     ) {
-        // Hero card
-        item {
-            HomeHeroCard(perfil = perfil)
-        }
+        item { HomeHeroCard(perfil = perfil) }
 
-        // Sección mains
         item {
             SectionHeader(
                 title  = "Mains",
@@ -92,7 +71,7 @@ private fun HomeContent(perfil: Perfil) {
 
         item {
             LazyRow(
-                contentPadding      = PaddingValues(horizontal = 16.dp),
+                contentPadding        = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(perfil.campeones) { campeon ->
@@ -101,7 +80,6 @@ private fun HomeContent(perfil: Perfil) {
             }
         }
 
-        // Sección historial
         item {
             Spacer(Modifier.height(8.dp))
             SectionHeader(
@@ -129,11 +107,11 @@ private fun HomeContent(perfil: Perfil) {
 @Composable
 private fun HomeError(mensaje: String, onRetry: () -> Unit) {
     Box(
-        contentAlignment = androidx.compose.ui.Alignment.Center,
+        contentAlignment = Alignment.Center,
         modifier         = Modifier.fillMaxSize().padding(24.dp)
     ) {
         Column(
-            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text(

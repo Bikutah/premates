@@ -11,49 +11,36 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun UnderConstructionScreen(
-    title: String,
-    padding: PaddingValues = PaddingValues()
-) {
-    Column(
-        Modifier
+fun UnderConstructionScreen(padding: PaddingValues = PaddingValues()) {
+    Box(
+        modifier         = Modifier
             .padding(padding)
-            .fillMaxSize()
+            .fillMaxSize(),
+        contentAlignment = Alignment.Center
     ) {
-        PrematesTopBar(
-            title = { Text(title, style = MaterialTheme.typography.titleLarge) }
-        )
-
-        Box(
-            modifier         = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentAlignment = Alignment.Center
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier            = Modifier.padding(horizontal = 40.dp)
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier            = Modifier.padding(horizontal = 40.dp)
-            ) {
-                Icon(
-                    imageVector        = PrematesIcons.Build,
-                    contentDescription = null,
-                    modifier           = Modifier.size(64.dp),
-                    tint               = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text      = "Estamos trabajando en ello",
-                    style     = MaterialTheme.typography.titleLarge,
-                    color     = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text      = "Esta sección estará disponible próximamente.",
-                    style     = MaterialTheme.typography.bodyMedium,
-                    color     = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-            }
+            Icon(
+                imageVector        = PrematesIcons.Build,
+                contentDescription = null,
+                modifier           = Modifier.size(64.dp),
+                tint               = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text      = "Estamos trabajando en ello",
+                style     = MaterialTheme.typography.titleLarge,
+                color     = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text      = "Esta sección estará disponible próximamente.",
+                style     = MaterialTheme.typography.bodyMedium,
+                color     = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }

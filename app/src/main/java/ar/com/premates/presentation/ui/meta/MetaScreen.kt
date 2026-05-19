@@ -79,35 +79,20 @@ fun MetaScreen(
     padding: PaddingValues = PaddingValues(),
     viewModel: MetaViewModel = viewModel()
 ) {
-    val uiState    by viewModel.uiState.collectAsStateWithLifecycle()
+    val uiState      by viewModel.uiState.collectAsStateWithLifecycle()
     var selectedRole by remember { mutableStateOf("Mid") }
 
-    Column(
+    Box(
         Modifier
             .padding(padding)
             .fillMaxSize()
     ) {
-        PrematesTopBar(
-            title = {
-                Text("Meta", style = MaterialTheme.typography.titleLarge)
-            },
-            actions = {
-                PrematesIconButton(onClick = {}) {
-                    Icon(PrematesIcons.Tune,   contentDescription = "Filtros")
-                }
-                PrematesIconButton(onClick = {}) {
-                    Icon(PrematesIcons.Search, contentDescription = "Buscar")
-                }
-            }
-        )
-        Box(Modifier.weight(1f)) {
-            when (uiState) {
-                is MetaUiState.Loading -> PrematesLoaderScreen()
-                is MetaUiState.Success -> MetaContent(
-                    selectedRole = selectedRole,
-                    onRoleSelect = { selectedRole = it }
-                )
-            }
+        when (uiState) {
+            is MetaUiState.Loading -> PrematesLoaderScreen()
+            is MetaUiState.Success -> MetaContent(
+                selectedRole = selectedRole,
+                onRoleSelect = { selectedRole = it }
+            )
         }
     }
 }

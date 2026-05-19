@@ -5,9 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -19,35 +17,59 @@ fun PrematesScaffold(
     currentRoute: String?,
     onNavigate: (String) -> Unit,
     modifier: Modifier = Modifier,
-    topBar: @Composable () -> Unit = {},
+    title: String = "Premates",
+    showBack: Boolean = false,
+    onBack: () -> Unit = {},
+    showNavBar: Boolean = true,
+    onLogout: () -> Unit = {},
+    onNavigateSettings: () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit
 ) {
     var navigatingTo by remember { mutableStateOf<String?>(null) }
 
-    // Cuando la ruta cambia, el nuevo screen ya cargó → sacamos el loader
-    LaunchedEffect(currentRoute) {
-        navigatingTo = null
-    }
+    LaunchedEffect(currentRoute) { navigatingTo = null }
 
     Scaffold(
-        modifier       = modifier,
-        topBar         = topBar,
-        bottomBar      = {
-            PrematesNavBar(
-                items = listOf(
-                    NavBarItem("Inicio",  { Icon(PrematesIcons.Home,   null) }, PrematesRoute.Home.route),
-                    NavBarItem("En vivo", { Icon(PrematesIcons.Live,   null) }, PrematesRoute.Live.route),
-                    NavBarItem("Cerca",   { Icon(PrematesIcons.Nearby, null) }, PrematesRoute.Nearby.route),
-                    NavBarItem("Meta",    { Icon(PrematesIcons.Meta,   null) }, PrematesRoute.Meta.route),
-                ),
-                currentRoute = currentRoute ?: "",
-                onItemClick  = { route ->
-                    if (route != currentRoute) {
-                        navigatingTo = route
-                        onNavigate(route)
+        modifier  = modifier,
+        topBar    = {
+            PrematesTopBar(
+                title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+                navigationIcon = if (showBack) {
+                    {
+                        PrematesIconButton(onClick = onBack) {
+                            Icon(PrematesIcons.ArrowBack, contentDescription = "Volver")
+                        }
                     }
+                } else null,
+                actions = {
+                    PrematesIconButton(onClick = {}) {
+                        Icon(PrematesIcons.Notifications, contentDescription = "Notificaciones")
+                    }
+                    ProfileMenu(
+                        onNavigateSettings = onNavigateSettings,
+                        onLogout           = onLogout
+                    )
                 }
             )
+        },
+        bottomBar = {
+            if (showNavBar) {
+                PrematesNavBar(
+                    items = listOf(
+                        NavBarItem("Inicio",  { Icon(PrematesIcons.Home,   null) }, PrematesRoute.Home.route),
+                        NavBarItem("En vivo", { Icon(PrematesIcons.Live,   null) }, PrematesRoute.Live.route),
+                        NavBarItem("Cerca",   { Icon(PrematesIcons.Nearby, null) }, PrematesRoute.Nearby.route),
+                        NavBarItem("Meta",    { Icon(PrematesIcons.Meta,   null) }, PrematesRoute.Meta.route),
+                    ),
+                    currentRoute = currentRoute ?: "",
+                    onItemClick  = { route ->
+                        if (route != currentRoute) {
+                            navigatingTo = route
+                            onNavigate(route)
+                        }
+                    }
+                )
+            }
         },
         containerColor = MaterialTheme.colorScheme.surface
     ) { padding ->
@@ -68,6 +90,43 @@ fun PrematesScaffold(
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ProfileMenu(
+    onNavigateSettings: () -> Unit,
+    onLogout: () -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Box {
+        PrematesIconButton(onClick = { expanded = true }) {
+            ChampAvatar(initials = "MV", color = ChampColor.C4, size = ChampSize.S32)
+        }
+
+        DropdownMenu(
+            expanded         = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            DropdownMenuItem(
+                text        = { Text("Configuración", style = MaterialTheme.typography.bodyMedium) },
+                leadingIcon = { Icon(PrematesIcons.Tune, contentDescription = null) },
+                onClick     = { expanded = false; onNavigateSettings() }
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            DropdownMenuItem(
+                text        = { Text("Cerrar sesión", style = MaterialTheme.typography.bodyMedium) },
+                leadingIcon = {
+                    Icon(
+                        PrematesIcons.Logout,
+                        contentDescription = null,
+                        tint               = MaterialTheme.colorScheme.error
+                    )
+                },
+                onClick = { expanded = false; onLogout() }
+            )
         }
     }
 }

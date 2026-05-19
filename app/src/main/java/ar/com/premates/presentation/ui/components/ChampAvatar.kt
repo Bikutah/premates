@@ -23,6 +23,7 @@ enum class ChampColor { C0, C1, C2, C3, C4, C5, C6, C7 }
 
 enum class ChampSize(val dp: Dp, val textSp: TextUnit) {
     S16(16.dp, 7.sp),
+    S32(32.dp, 12.sp),
     S40(40.dp, 16.sp),
     S44(44.dp, 17.sp),
     S48(48.dp, 19.sp),
