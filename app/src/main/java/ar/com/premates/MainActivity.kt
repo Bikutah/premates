@@ -17,6 +17,7 @@ import ar.com.premates.presentation.ui.components.UnderConstructionScreen
 import ar.com.premates.presentation.ui.home.HomeScreen
 import ar.com.premates.presentation.ui.login.LoginScreen
 import ar.com.premates.presentation.ui.meta.MetaScreen
+import ar.com.premates.presentation.ui.splash.SplashScreen
 import ar.com.premates.presentation.ui.theme.PrematesTheme
 
 class MainActivity : ComponentActivity() {
@@ -28,7 +29,20 @@ class MainActivity : ComponentActivity() {
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = navBackStackEntry?.destination?.route
 
-                NavHost(navController, startDestination = PrematesRoute.Login.route) {
+                NavHost(navController, startDestination = PrematesRoute.Splash.route) {
+                    composable(
+                        route          = PrematesRoute.Splash.route,
+                        exitTransition = { fadeOut(tween(400)) }
+                    ) {
+                        SplashScreen(
+                            onFinished = {
+                                navController.navigate(PrematesRoute.Login.route) {
+                                    popUpTo(PrematesRoute.Splash.route) { inclusive = true }
+                                }
+                            }
+                        )
+                    }
+
                     // Login queda AFUERA del Scaffold
                     composable(PrematesRoute.Login.route) {
                         LoginScreen(
