@@ -6,7 +6,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -19,52 +18,41 @@ import ar.com.premates.presentation.viewmodel.home.HomeUiState
 import ar.com.premates.presentation.viewmodel.home.HomeViewModel
 
 @Composable
-fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
+fun HomeScreen(
+    padding: PaddingValues = PaddingValues(),
+    viewModel: HomeViewModel = viewModel()
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color    = MaterialTheme.colorScheme.surface
+    Column(
+        Modifier
+            .padding(padding)
+            .fillMaxSize()
     ) {
-        Column(Modifier.fillMaxSize()) {
-
-            PrematesTopBar(
-                title = {
-                    Text("Premates", style = MaterialTheme.typography.titleLarge)
-                },
-                navigationIcon = {
-                    PrematesIconButton(onClick = {}) {
-                        Icon(PrematesIcons.Search, contentDescription = "Buscar")
-                    }
-                },
-                actions = {
-                    PrematesIconButton(onClick = {}) {
-                        Icon(PrematesIcons.Notifications, contentDescription = "Notificaciones")
-                    }
+        PrematesTopBar(
+            title = {
+                Text("Premates", style = MaterialTheme.typography.titleLarge)
+            },
+            navigationIcon = {
+                PrematesIconButton(onClick = {}) {
+                    Icon(PrematesIcons.Search, contentDescription = "Buscar")
                 }
-            )
-
-            Box(modifier = Modifier.weight(1f)) {
-                when (val state = uiState) {
-                    is HomeUiState.Loading -> PrematesLoaderScreen()
-                    is HomeUiState.Success -> HomeContent(state.perfil)
-                    is HomeUiState.Error   -> HomeError(
-                        mensaje  = state.mensaje,
-                        onRetry  = { viewModel.cargarPerfil() }
-                    )
+            },
+            actions = {
+                PrematesIconButton(onClick = {}) {
+                    Icon(PrematesIcons.Notifications, contentDescription = "Notificaciones")
                 }
             }
-
-            PrematesNavBar(
-                items = listOf(
-                    NavBarItem("Inicio",  { Icon(PrematesIcons.Home,          null) }, "home"),
-                    NavBarItem("En vivo", { Icon(PrematesIcons.Live,          null) }, "live"),
-                    NavBarItem("Cerca",   { Icon(PrematesIcons.Nearby,        null) }, "nearby"),
-                    NavBarItem("Meta",    { Icon(PrematesIcons.Meta,          null) }, "meta"),
-                ),
-                currentRoute  = "home",
-                onItemClick   = {}
-            )
+        )
+        Box(modifier = Modifier.weight(1f)) {
+            when (val state = uiState) {
+                is HomeUiState.Loading -> PrematesLoaderScreen()
+                is HomeUiState.Success -> HomeContent(state.perfil)
+                is HomeUiState.Error   -> HomeError(
+                    mensaje = state.mensaje,
+                    onRetry = { viewModel.cargarPerfil() }
+                )
+            }
         }
     }
 }

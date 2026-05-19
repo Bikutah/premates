@@ -2,14 +2,17 @@ package ar.com.premates.presentation.ui.components
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PeopleAlt
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -50,12 +53,17 @@ object PrematesIcons {
     val Nearby        = Icons.Filled.PeopleAlt
     val Meta          = Icons.Filled.EmojiEvents
 
+    // Estados / feedback
+    val Build         = Icons.Filled.Build
+
     // Acciones comunes
     val Search        = Icons.Outlined.Search
     val ArrowBack     = Icons.AutoMirrored.Filled.ArrowBack
+    val ChevronRight  = Icons.AutoMirrored.Filled.KeyboardArrowRight
     val Close         = Icons.Filled.Close
     val More          = Icons.Filled.MoreHoriz
     val Notifications = Icons.Outlined.Notifications
+    val TrendingUp    = Icons.Filled.TrendingUp
     val Tune          = Icons.Filled.Tune
     val Visibility    = Icons.Filled.Visibility
     val VisibilityOff = Icons.Filled.VisibilityOff

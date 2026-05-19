@@ -3,11 +3,20 @@ package ar.com.premates
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.runtime.getValue
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import ar.com.premates.presentation.navigation.PrematesRoute
+import ar.com.premates.presentation.ui.components.PrematesScaffold
+import ar.com.premates.presentation.ui.components.UnderConstructionScreen
 import ar.com.premates.presentation.ui.home.HomeScreen
 import ar.com.premates.presentation.ui.login.LoginScreen
+import ar.com.premates.presentation.ui.meta.MetaScreen
 import ar.com.premates.presentation.ui.theme.PrematesTheme
 
 class MainActivity : ComponentActivity() {
@@ -16,21 +25,71 @@ class MainActivity : ComponentActivity() {
         setContent {
             PrematesTheme {
                 val navController = rememberNavController()
-                NavHost(
-                    navController = navController,
-                    startDestination = "login"
-                ) {
-                    composable("login") {
+                val navBackStackEntry by navController.currentBackStackEntryAsState()
+                val currentRoute = navBackStackEntry?.destination?.route
+
+                NavHost(navController, startDestination = PrematesRoute.Login.route) {
+                    // Login queda AFUERA del Scaffold
+                    composable(PrematesRoute.Login.route) {
                         LoginScreen(
                             onLoginSuccess = {
-                                navController.navigate("home") {
-                                    popUpTo("login") { inclusive = true }
+                                navController.navigate(PrematesRoute.Home.route) {
+                                    popUpTo(PrematesRoute.Login.route) { inclusive = true }
                                 }
                             }
                         )
                     }
-                    composable("home") {
-                        HomeScreen()
+
+                    composable(
+                        route            = PrematesRoute.Home.route,
+                        enterTransition  = { fadeIn(tween(300)) },
+                        exitTransition   = { fadeOut(tween(200)) }
+                    ) {
+                        PrematesScaffold(
+                            currentRoute = currentRoute,
+                            onNavigate   = { navController.navigate(it) }
+                        ) { padding ->
+                            HomeScreen(padding)
+                        }
+                    }
+
+                    composable(
+                        route            = PrematesRoute.Meta.route,
+                        enterTransition  = { fadeIn(tween(300)) },
+                        exitTransition   = { fadeOut(tween(200)) }
+                    ) {
+                        PrematesScaffold(
+                            currentRoute = currentRoute,
+                            onNavigate   = { navController.navigate(it) }
+                        ) { padding ->
+                            MetaScreen(padding)
+                        }
+                    }
+
+                    composable(
+                        route            = PrematesRoute.Live.route,
+                        enterTransition  = { fadeIn(tween(300)) },
+                        exitTransition   = { fadeOut(tween(200)) }
+                    ) {
+                        PrematesScaffold(
+                            currentRoute = currentRoute,
+                            onNavigate   = { navController.navigate(it) }
+                        ) { padding ->
+                            UnderConstructionScreen(title = "En vivo", padding = padding)
+                        }
+                    }
+
+                    composable(
+                        route            = PrematesRoute.Nearby.route,
+                        enterTransition  = { fadeIn(tween(300)) },
+                        exitTransition   = { fadeOut(tween(200)) }
+                    ) {
+                        PrematesScaffold(
+                            currentRoute = currentRoute,
+                            onNavigate   = { navController.navigate(it) }
+                        ) { padding ->
+                            UnderConstructionScreen(title = "Cerca", padding = padding)
+                        }
                     }
                 }
             }
