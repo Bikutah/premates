@@ -76,23 +76,34 @@ private val ROLES = listOf("Top", "JG", "Mid", "ADC", "Sup")
 
 @Composable
 fun MetaScreen(
-    padding: PaddingValues = PaddingValues(),
+    currentRoute: String?,
+    onNavigate: (String) -> Unit,
+    onLogout: () -> Unit,
+    onNavigateSettings: () -> Unit,
     viewModel: MetaViewModel = viewModel()
 ) {
     val uiState      by viewModel.uiState.collectAsStateWithLifecycle()
     var selectedRole by remember { mutableStateOf("Mid") }
 
-    Box(
-        Modifier
-            .padding(padding)
-            .fillMaxSize()
-    ) {
-        when (uiState) {
-            is MetaUiState.Loading -> PrematesLoaderScreen()
-            is MetaUiState.Success -> MetaContent(
-                selectedRole = selectedRole,
-                onRoleSelect = { selectedRole = it }
-            )
+    PrematesScaffold(
+        currentRoute       = currentRoute,
+        onNavigate         = onNavigate,
+        title              = "Meta",
+        onLogout           = onLogout,
+        onNavigateSettings = onNavigateSettings
+    ) { padding ->
+        Box(
+            Modifier
+                .padding(padding)
+                .fillMaxSize()
+        ) {
+            when (uiState) {
+                is MetaUiState.Loading -> PrematesLoaderScreen()
+                is MetaUiState.Success -> MetaContent(
+                    selectedRole = selectedRole,
+                    onRoleSelect = { selectedRole = it }
+                )
+            }
         }
     }
 }

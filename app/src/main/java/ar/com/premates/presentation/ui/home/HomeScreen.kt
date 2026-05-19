@@ -19,23 +19,33 @@ import ar.com.premates.presentation.viewmodel.home.HomeViewModel
 
 @Composable
 fun HomeScreen(
-    padding: PaddingValues = PaddingValues(),
+    currentRoute: String?,
+    onNavigate: (String) -> Unit,
+    onLogout: () -> Unit,
+    onNavigateSettings: () -> Unit,
     viewModel: HomeViewModel = viewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    Box(
-        modifier = Modifier
-            .padding(padding)
-            .fillMaxSize()
-    ) {
-        when (val state = uiState) {
-            is HomeUiState.Loading -> PrematesLoaderScreen()
-            is HomeUiState.Success -> HomeContent(state.perfil)
-            is HomeUiState.Error   -> HomeError(
-                mensaje = state.mensaje,
-                onRetry = { viewModel.cargarPerfil() }
-            )
+    PrematesScaffold(
+        currentRoute       = currentRoute,
+        onNavigate         = onNavigate,
+        onLogout           = onLogout,
+        onNavigateSettings = onNavigateSettings
+    ) { padding ->
+        Box(
+            modifier = Modifier
+                .padding(padding)
+                .fillMaxSize()
+        ) {
+            when (val state = uiState) {
+                is HomeUiState.Loading -> PrematesLoaderScreen()
+                is HomeUiState.Success -> HomeContent(state.perfil)
+                is HomeUiState.Error   -> HomeError(
+                    mensaje = state.mensaje,
+                    onRetry = { viewModel.cargarPerfil() }
+                )
+            }
         }
     }
 }
@@ -108,7 +118,9 @@ private fun HomeContent(perfil: Perfil) {
 private fun HomeError(mensaje: String, onRetry: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
-        modifier         = Modifier.fillMaxSize().padding(24.dp)
+        modifier         = Modifier
+            .fillMaxSize()
+            .padding(24.dp)
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,

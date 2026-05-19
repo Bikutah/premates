@@ -15,7 +15,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import ar.com.premates.presentation.navigation.PrematesRoute
-import ar.com.premates.presentation.ui.components.PrematesScaffold
 import ar.com.premates.presentation.ui.components.UnderConstructionScreen
 import ar.com.premates.presentation.ui.home.HomeScreen
 import ar.com.premates.presentation.ui.login.LoginScreen
@@ -31,9 +30,9 @@ class MainActivity : ComponentActivity() {
             var darkTheme by remember { mutableStateOf(true) }
 
             PrematesTheme(darkTheme = darkTheme) {
-                val navController    = rememberNavController()
+                val navController     = rememberNavController()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
-                val currentRoute     = navBackStackEntry?.destination?.route
+                val currentRoute      = navBackStackEntry?.destination?.route
 
                 fun logout() = navController.navigate(PrematesRoute.Login.route) {
                     popUpTo(0) { inclusive = true }
@@ -71,12 +70,12 @@ class MainActivity : ComponentActivity() {
                         enterTransition = { fadeIn(tween(300)) },
                         exitTransition  = { fadeOut(tween(200)) }
                     ) {
-                        PrematesScaffold(
+                        HomeScreen(
                             currentRoute       = currentRoute,
                             onNavigate         = { navController.navigate(it) },
                             onLogout           = ::logout,
                             onNavigateSettings = ::navigateSettings
-                        ) { padding -> HomeScreen(padding) }
+                        )
                     }
 
                     composable(
@@ -84,13 +83,12 @@ class MainActivity : ComponentActivity() {
                         enterTransition = { fadeIn(tween(300)) },
                         exitTransition  = { fadeOut(tween(200)) }
                     ) {
-                        PrematesScaffold(
+                        MetaScreen(
                             currentRoute       = currentRoute,
                             onNavigate         = { navController.navigate(it) },
-                            title              = "Meta",
                             onLogout           = ::logout,
                             onNavigateSettings = ::navigateSettings
-                        ) { padding -> MetaScreen(padding) }
+                        )
                     }
 
                     composable(
@@ -98,13 +96,13 @@ class MainActivity : ComponentActivity() {
                         enterTransition = { fadeIn(tween(300)) },
                         exitTransition  = { fadeOut(tween(200)) }
                     ) {
-                        PrematesScaffold(
+                        UnderConstructionScreen(
+                            title              = "En vivo",
                             currentRoute       = currentRoute,
                             onNavigate         = { navController.navigate(it) },
-                            title              = "En vivo",
                             onLogout           = ::logout,
                             onNavigateSettings = ::navigateSettings
-                        ) { padding -> UnderConstructionScreen(padding) }
+                        )
                     }
 
                     composable(
@@ -112,13 +110,13 @@ class MainActivity : ComponentActivity() {
                         enterTransition = { fadeIn(tween(300)) },
                         exitTransition  = { fadeOut(tween(200)) }
                     ) {
-                        PrematesScaffold(
+                        UnderConstructionScreen(
+                            title              = "Cerca",
                             currentRoute       = currentRoute,
                             onNavigate         = { navController.navigate(it) },
-                            title              = "Cerca",
                             onLogout           = ::logout,
                             onNavigateSettings = ::navigateSettings
-                        ) { padding -> UnderConstructionScreen(padding) }
+                        )
                     }
 
                     composable(
@@ -126,21 +124,14 @@ class MainActivity : ComponentActivity() {
                         enterTransition = { fadeIn(tween(300)) },
                         exitTransition  = { fadeOut(tween(200)) }
                     ) {
-                        PrematesScaffold(
-                            currentRoute       = currentRoute,
-                            onNavigate         = { navController.navigate(it) },
-                            title              = "Configuración",
-                            showBack           = true,
-                            onBack             = { navController.popBackStack() },
-                            onLogout           = ::logout,
-                            onNavigateSettings = {}
-                        ) { padding ->
-                            SettingsScreen(
-                                padding           = padding,
-                                darkTheme         = darkTheme,
-                                onToggleDarkTheme = { darkTheme = !darkTheme }
-                            )
-                        }
+                        SettingsScreen(
+                            currentRoute      = currentRoute,
+                            onNavigate        = { navController.navigate(it) },
+                            onBack            = { navController.popBackStack() },
+                            onLogout          = ::logout,
+                            darkTheme         = darkTheme,
+                            onToggleDarkTheme = { darkTheme = !darkTheme }
+                        )
                     }
                 }
             }
