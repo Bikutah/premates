@@ -17,6 +17,7 @@ import androidx.navigation.compose.rememberNavController
 import ar.com.premates.presentation.navigation.PrematesRoute
 import ar.com.premates.presentation.ui.components.UnderConstructionScreen
 import ar.com.premates.presentation.ui.home.HomeScreen
+import ar.com.premates.presentation.ui.live.LiveScreen
 import ar.com.premates.presentation.ui.login.LoginScreen
 import ar.com.premates.presentation.ui.meta.MetaScreen
 import ar.com.premates.presentation.ui.settings.SettingsScreen
@@ -96,8 +97,7 @@ class MainActivity : ComponentActivity() {
                         enterTransition = { fadeIn(tween(300)) },
                         exitTransition  = { fadeOut(tween(200)) }
                     ) {
-                        UnderConstructionScreen(
-                            title              = "En vivo",
+                        LiveScreen(
                             currentRoute       = currentRoute,
                             onNavigate         = { navController.navigate(it) },
                             onLogout           = ::logout,

@@ -57,6 +57,11 @@ fun LoginScreen(
         modifier = Modifier.fillMaxSize(),
         color    = MaterialTheme.colorScheme.surface
     ) {
+        if (uiState is LoginUiState.Loading || uiState is LoginUiState.Success) {
+            PrematesLoaderScreen()
+            return@Surface
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -70,11 +75,6 @@ fun LoginScreen(
                     )
                 }
         ) {
-            if (uiState is LoginUiState.Loading) {
-                PrematesLoaderScreen()
-                return@Box
-            }
-
             Column(
                 modifier = Modifier
                     .fillMaxSize()
