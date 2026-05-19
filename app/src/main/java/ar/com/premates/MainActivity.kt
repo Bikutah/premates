@@ -15,6 +15,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import ar.com.premates.presentation.navigation.PrematesRoute
+import ar.com.premates.presentation.ui.cerca.CercaScreen
 import ar.com.premates.presentation.ui.components.UnderConstructionScreen
 import ar.com.premates.presentation.ui.home.HomeScreen
 import ar.com.premates.presentation.ui.live.LiveScreen
@@ -110,8 +111,7 @@ class MainActivity : ComponentActivity() {
                         enterTransition = { fadeIn(tween(300)) },
                         exitTransition  = { fadeOut(tween(200)) }
                     ) {
-                        UnderConstructionScreen(
-                            title              = "Cerca",
+                        CercaScreen(
                             currentRoute       = currentRoute,
                             onNavigate         = { navController.navigate(it) },
                             onLogout           = ::logout,
