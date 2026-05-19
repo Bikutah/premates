@@ -61,7 +61,7 @@ fun PrematesCard(
             OutlinedCard(
                 onClick = onClick,
                 modifier = modifier,
-                shape = MaterialTheme.shapes.medium,
+                shape = MaterialTheme.shapes.extraSmall,
                 colors = CardDefaults.outlinedCardColors(
                     containerColor = MaterialTheme.colorScheme.surface
                 ),
@@ -70,7 +70,7 @@ fun PrematesCard(
         } else {
             OutlinedCard(
                 modifier = modifier,
-                shape = MaterialTheme.shapes.medium,
+                shape = MaterialTheme.shapes.extraSmall,
                 colors = CardDefaults.outlinedCardColors(
                     containerColor = MaterialTheme.colorScheme.surface
                 ),
