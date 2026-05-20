@@ -11,12 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.SpanStyle
@@ -53,8 +48,7 @@ fun LoginScreen(
     var passVisible by remember { mutableStateOf(false) }
     var recordarme  by remember { mutableStateOf(false) }
 
-    val primary  = MaterialTheme.colorScheme.primary
-    val tertiary = MaterialTheme.colorScheme.tertiary
+    val primary = MaterialTheme.colorScheme.primary
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -69,11 +63,12 @@ fun LoginScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp),
+                .padding(horizontal = 24.dp)
+                .padding(top = 40.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // ── Brand ─────────────────────────────────────────────────────────
-            LoginBrand(primary = primary, tertiary = tertiary)
+            LoginBrand(primary = primary)
 
             // ── Toggle email / cuenta externa ─────────────────────────────────
             PrematesSegmentedButton(
@@ -135,29 +130,12 @@ fun LoginScreen(
 // ── Brand ──────────────────────────────────────────────────────────────────
 
 @Composable
-private fun LoginBrand(primary: Color, tertiary: Color) {
+private fun LoginBrand(primary: Color) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier            = Modifier.padding(top = 32.dp, bottom = 24.dp)
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(88.dp)
-                .shadow(elevation = 6.dp, shape = RoundedCornerShape(20.dp), clip = false)
-                .clip(RoundedCornerShape(20.dp))
-                .drawBehind {
-                    drawRect(
-                        brush = Brush.linearGradient(
-                            colors = listOf(primary, tertiary),
-                            start  = Offset.Zero,
-                            end    = Offset(size.width, size.height)
-                        )
-                    )
-                }
-        ) {
-            PrematesLogoIcon(modifier = Modifier.size(50.dp))
-        }
+        PrematesLogoIcon(modifier = Modifier.size(100.dp))
 
         Spacer(Modifier.height(20.dp))
 

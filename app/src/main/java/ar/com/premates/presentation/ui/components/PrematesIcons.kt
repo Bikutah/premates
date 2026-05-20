@@ -1,5 +1,7 @@
 package ar.com.premates.presentation.ui.components
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -24,22 +26,20 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
 import ar.com.premates.R
 
-// ── Logo de la app (drawable personalizado) ───────────────────────────
+// ── Logo de la app (ícono del launcher) ──────────────────────────────
 @Composable
-fun PrematesLogoIcon(
-    modifier: Modifier = Modifier,
-    onPrimaryColor: Color = Color.Unspecified,
-    primaryColor: Color = Color.Unspecified
-) {
+fun PrematesLogoIcon(modifier: Modifier = Modifier) {
     Icon(
-        painter = painterResource(R.drawable.ic_logo_premates),
+        painter           = painterResource(R.mipmap.ic_launcher_foreground),
         contentDescription = null,
-        modifier = modifier,
-        tint = Color.Unspecified  // preserva los colores del XML
+        modifier          = modifier.clip(RoundedCornerShape(16.dp)),
+        tint              = Color.Unspecified,
     )
 }
 
