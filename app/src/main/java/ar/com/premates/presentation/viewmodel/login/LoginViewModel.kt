@@ -38,4 +38,12 @@ class LoginViewModel : ViewModel() {
             }
         }
     }
+
+    fun loginConCuentaExterna() {
+        viewModelScope.launch {
+            _uiState.value = LoginUiState.Loading
+            delay(1200L)
+            _uiState.value = LoginUiState.Success
+        }
+    }
 }
