@@ -1,0 +1,207 @@
+From 9346e6aca5dea0e12704376975b0a62fdb337d6b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 20:43:57 +0000
+Subject: [PATCH] =?UTF-8?q?feat(cuentas):=20endpoint=20del=20=C3=ADcono=20?=
+ =?UTF-8?q?de=20perfil=20para=20verificar=20la=20cuenta=20de=20Riot=20(HU-?=
+ =?UTF-8?q?19)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+GET /api-premates/cuentas/{nombre}/{tag}/icono devuelve el puuid, el id
+del ícono actual y la base de URL de Data Dragon para armar otros
+íconos. La app pide un ícono por defecto distinto y compara contra esto.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QnWGtkvMkg1wpQEt216sN5
+---
+ .../usecase/ObtenerIconoCuentaUseCase.kt      | 22 +++++++++
+ .../premates/api/domain/model/IconoCuenta.kt  |  4 ++
+ .../premates/api/domain/model/Invocador.kt    |  3 +-
+ .../client/riot/RiotApiClient.kt              |  2 +-
+ .../controller/VerificacionRiotController.kt  | 48 +++++++++++++++++++
+ .../api/presentation/dto/IconoCuentaDto.kt    | 12 +++++
+ .../api/VerificacionRiotControllerTest.kt     | 34 +++++++++++++
+ 7 files changed, 123 insertions(+), 2 deletions(-)
+ create mode 100644 src/main/kotlin/ar/com/premates/api/application/usecase/ObtenerIconoCuentaUseCase.kt
+ create mode 100644 src/main/kotlin/ar/com/premates/api/domain/model/IconoCuenta.kt
+ create mode 100644 src/main/kotlin/ar/com/premates/api/presentation/controller/VerificacionRiotController.kt
+ create mode 100644 src/main/kotlin/ar/com/premates/api/presentation/dto/IconoCuentaDto.kt
+ create mode 100644 src/test/kotlin/ar/com/premates/api/VerificacionRiotControllerTest.kt
+
+diff --git a/src/main/kotlin/ar/com/premates/api/application/usecase/ObtenerIconoCuentaUseCase.kt b/src/main/kotlin/ar/com/premates/api/application/usecase/ObtenerIconoCuentaUseCase.kt
+new file mode 100644
+index 0000000..beb518b
+--- /dev/null
++++ b/src/main/kotlin/ar/com/premates/api/application/usecase/ObtenerIconoCuentaUseCase.kt
+@@ -0,0 +1,22 @@
++package ar.com.premates.api.application.usecase
++
++import ar.com.premates.api.domain.model.IconoCuenta
++import ar.com.premates.api.domain.port.CuentaJugadorRepository
++import org.springframework.stereotype.Service
++
++/**
++ * HU-19: devuelve el puuid y el ícono actual de una cuenta. La app pide al usuario que
++ * se ponga otro ícono por defecto y, al verificar, compara contra este endpoint.
++ */
++@Service
++class ObtenerIconoCuentaUseCase(
++    private val cuentaJugadorRepository: CuentaJugadorRepository
++) {
++    fun ejecutar(nombre: String, tag: String): IconoCuenta {
++        val cuenta = cuentaJugadorRepository.buscarPorRiotId(nombre, tag)
++            ?: throw IllegalArgumentException("No se encontró la cuenta de Riot para el ID: $nombre#$tag")
++        val invocador = cuentaJugadorRepository.obtenerInvocador(cuenta.puuid)
++            ?: throw IllegalArgumentException("La cuenta $nombre#$tag no tiene invocador en LAS")
++        return IconoCuenta(cuenta.puuid, invocador.iconoId, invocador.iconoPerfil)
++    }
++}
+diff --git a/src/main/kotlin/ar/com/premates/api/domain/model/IconoCuenta.kt b/src/main/kotlin/ar/com/premates/api/domain/model/IconoCuenta.kt
+new file mode 100644
+index 0000000..4bf30af
+--- /dev/null
++++ b/src/main/kotlin/ar/com/premates/api/domain/model/IconoCuenta.kt
+@@ -0,0 +1,4 @@
++package ar.com.premates.api.domain.model
++
++/** Ícono de perfil actual de una cuenta, para verificar que es del usuario (HU-19). */
++data class IconoCuenta(val puuid: String, val iconoId: Int, val iconoUrl: String)
+diff --git a/src/main/kotlin/ar/com/premates/api/domain/model/Invocador.kt b/src/main/kotlin/ar/com/premates/api/domain/model/Invocador.kt
+index b795c97..754106b 100644
+--- a/src/main/kotlin/ar/com/premates/api/domain/model/Invocador.kt
++++ b/src/main/kotlin/ar/com/premates/api/domain/model/Invocador.kt
+@@ -1,3 +1,4 @@
+ package ar.com.premates.api.domain.model
+ 
+-data class Invocador(val nivel: Int, val iconoPerfil: String)
++/** [iconoId] es el id del ícono de perfil de Riot; lo usa la verificación de cuenta (HU-19). */
++data class Invocador(val nivel: Int, val iconoPerfil: String, val iconoId: Int = -1)
+diff --git a/src/main/kotlin/ar/com/premates/api/infrastructure/client/riot/RiotApiClient.kt b/src/main/kotlin/ar/com/premates/api/infrastructure/client/riot/RiotApiClient.kt
+index 1d3e537..0bfe2f0 100644
+--- a/src/main/kotlin/ar/com/premates/api/infrastructure/client/riot/RiotApiClient.kt
++++ b/src/main/kotlin/ar/com/premates/api/infrastructure/client/riot/RiotApiClient.kt
+@@ -59,7 +59,7 @@ class RiotApiClient(
+                 .retrieve()
+                 .body(SummonerResponse::class.java)
+             
+-            respuesta?.let { Invocador(it.summonerLevel, DDragonUtils.getProfileIconUrl(it.profileIconId)) }
++            respuesta?.let { Invocador(it.summonerLevel, DDragonUtils.getProfileIconUrl(it.profileIconId), it.profileIconId) }
+         } catch (e: RestClientResponseException) {
+             if (e.statusCode == HttpStatus.NOT_FOUND) null else throw RuntimeException("Error Summoner V4", e)
+         }
+diff --git a/src/main/kotlin/ar/com/premates/api/presentation/controller/VerificacionRiotController.kt b/src/main/kotlin/ar/com/premates/api/presentation/controller/VerificacionRiotController.kt
+new file mode 100644
+index 0000000..10c3282
+--- /dev/null
++++ b/src/main/kotlin/ar/com/premates/api/presentation/controller/VerificacionRiotController.kt
+@@ -0,0 +1,48 @@
++package ar.com.premates.api.presentation.controller
++
++import ar.com.premates.api.application.usecase.ObtenerIconoCuentaUseCase
++import ar.com.premates.api.presentation.dto.IconoCuentaDto
++import org.springframework.http.HttpStatus
++import org.springframework.http.ResponseEntity
++import org.springframework.web.bind.annotation.GetMapping
++import org.springframework.web.bind.annotation.PathVariable
++import org.springframework.web.bind.annotation.RequestMapping
++import org.springframework.web.bind.annotation.RestController
++import org.springframework.web.client.RestClientResponseException
++
++/** HU-19: verificación de cuenta de Riot por cambio de ícono. */
++@RestController
++@RequestMapping("/api-premates/cuentas")
++class VerificacionRiotController(
++    private val obtenerIconoCuentaUseCase: ObtenerIconoCuentaUseCase
++) {
++
++    @GetMapping("/{nombre}/{tag}/icono")
++    fun obtenerIcono(
++        @PathVariable nombre: String,
++        @PathVariable tag: String
++    ): ResponseEntity<IconoCuentaDto> = try {
++        val icono = obtenerIconoCuentaUseCase.ejecutar(nombre, tag)
++        ResponseEntity.ok(
++            IconoCuentaDto(
++                puuid = icono.puuid,
++                iconoId = icono.iconoId,
++                iconoUrl = icono.iconoUrl,
++                urlBaseIconos = icono.iconoUrl.substringBeforeLast('/') + "/"
++            )
++        )
++    } catch (e: IllegalArgumentException) {
++        ResponseEntity.notFound().build()
++    } catch (e: RestClientResponseException) {
++        val status = when (e.statusCode.value()) {
++            401, 403 -> HttpStatus.SERVICE_UNAVAILABLE
++            429 -> HttpStatus.TOO_MANY_REQUESTS
++            else -> HttpStatus.BAD_GATEWAY
++        }
++        ResponseEntity.status(status).build()
++    } catch (e: IllegalStateException) {
++        ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build()
++    } catch (e: Exception) {
++        ResponseEntity.internalServerError().build()
++    }
++}
+diff --git a/src/main/kotlin/ar/com/premates/api/presentation/dto/IconoCuentaDto.kt b/src/main/kotlin/ar/com/premates/api/presentation/dto/IconoCuentaDto.kt
+new file mode 100644
+index 0000000..b01ca18
+--- /dev/null
++++ b/src/main/kotlin/ar/com/premates/api/presentation/dto/IconoCuentaDto.kt
+@@ -0,0 +1,12 @@
++package ar.com.premates.api.presentation.dto
++
++/**
++ * [urlBaseIconos] termina en "/": la app arma la imagen del ícono que le pide al usuario
++ * como `urlBaseIconos + id + ".png"` con la misma versión de Data Dragon.
++ */
++data class IconoCuentaDto(
++    val puuid: String,
++    val iconoId: Int,
++    val iconoUrl: String,
++    val urlBaseIconos: String
++)
+diff --git a/src/test/kotlin/ar/com/premates/api/VerificacionRiotControllerTest.kt b/src/test/kotlin/ar/com/premates/api/VerificacionRiotControllerTest.kt
+new file mode 100644
+index 0000000..52a674d
+--- /dev/null
++++ b/src/test/kotlin/ar/com/premates/api/VerificacionRiotControllerTest.kt
+@@ -0,0 +1,34 @@
++package ar.com.premates.api
++
++import ar.com.premates.api.application.usecase.ObtenerIconoCuentaUseCase
++import ar.com.premates.api.domain.model.CuentaJugador
++import ar.com.premates.api.domain.model.Invocador
++import ar.com.premates.api.domain.port.CuentaJugadorRepository
++import ar.com.premates.api.presentation.controller.VerificacionRiotController
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Test
++import org.mockito.Mockito.*
++import org.springframework.http.HttpStatus
++
++class VerificacionRiotControllerTest {
++    private val repository = mock(CuentaJugadorRepository::class.java)
++    private val controller = VerificacionRiotController(ObtenerIconoCuentaUseCase(repository))
++
++    @Test fun `devuelve puuid, id del icono y la base para armar otros iconos`() {
++        val url = "https://ddragon.leagueoflegends.com/cdn/15.1.1/img/profileicon/4568.png"
++        `when`(repository.buscarPorRiotId("Player", "LAS")).thenReturn(CuentaJugador("puuid", "Player", "LAS"))
++        `when`(repository.obtenerInvocador("puuid")).thenReturn(Invocador(100, url, 4568))
++
++        val respuesta = controller.obtenerIcono("Player", "LAS")
++
++        assertEquals(HttpStatus.OK, respuesta.statusCode)
++        val cuerpo = respuesta.body!!
++        assertEquals("puuid", cuerpo.puuid)
++        assertEquals(4568, cuerpo.iconoId)
++        assertEquals("https://ddragon.leagueoflegends.com/cdn/15.1.1/img/profileicon/", cuerpo.urlBaseIconos)
++    }
++
++    @Test fun `cuenta inexistente devuelve 404`() {
++        assertEquals(HttpStatus.NOT_FOUND, controller.obtenerIcono("Nadie", "LAS").statusCode)
++    }
++}
+-- 
+2.43.0
+

@@ -1,0 +1,377 @@
+From c859e216bb3952eb940270f4d31a51748ee518bb Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 20:46:15 +0000
+Subject: [PATCH] feat(perfil): pantalla para verificar la cuenta de Riot e
+ insignia (HU-19)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Mi perfil muestra "Verificar que la cuenta es mía". La pantalla pide un
+ícono por defecto con cuenta regresiva de 10 minutos y comprueba al
+tocar Verificar. Mi perfil y el perfil de comunidad muestran la
+insignia "Cuenta de Riot verificada".
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QnWGtkvMkg1wpQEt216sN5
+---
+ .../main/java/ar/com/premates/MainActivity.kt |  17 +++
+ .../JugadoresZonaRepositoryFirestoreImpl.kt   |   3 +-
+ .../main/java/ar/com/premates/di/AppModule.kt |   3 +
+ .../premates/domain/model/JugadorEnZona.kt    |   4 +-
+ .../presentation/navigation/PrematesRoute.kt  |   4 +
+ .../presentation/ui/perfil/MiPerfilScreen.kt  |  23 +++-
+ .../ui/perfil/PerfilComunidadScreen.kt        |   1 +
+ .../ui/perfil/VerificarRiotScreen.kt          | 101 ++++++++++++++++++
+ .../perfil/VerificarRiotViewModel.kt          |  74 +++++++++++++
+ 9 files changed, 227 insertions(+), 3 deletions(-)
+ create mode 100644 app/src/main/java/ar/com/premates/presentation/ui/perfil/VerificarRiotScreen.kt
+ create mode 100644 app/src/main/java/ar/com/premates/presentation/viewmodel/perfil/VerificarRiotViewModel.kt
+
+diff --git a/app/src/main/java/ar/com/premates/MainActivity.kt b/app/src/main/java/ar/com/premates/MainActivity.kt
+index 35da0fb..dcc09aa 100644
+--- a/app/src/main/java/ar/com/premates/MainActivity.kt
++++ b/app/src/main/java/ar/com/premates/MainActivity.kt
+@@ -212,10 +212,27 @@ class MainActivity : ComponentActivity() {
+                             onEditarPerfil     = {
+                                 navController.navigate(PrematesRoute.EditarPerfil.route)
+                             },
++                            onVerificarCuenta  = { riotId ->
++                                navController.navigate(PrematesRoute.VerificarRiot.createRoute(riotId))
++                            },
+                             viewModel = perfilViewModel
+                         )
+                     }
+ 
++                    // ── HU-19: verificar la cuenta de Riot ───────────────────
++                    composable(PrematesRoute.VerificarRiot.route) { entrada ->
++                        ar.com.premates.presentation.ui.perfil.VerificarRiotScreen(
++                            riotId             = entrada.arguments?.getString("riotId").orEmpty(),
++                            onBack             = {
++                                perfilViewModel.cargarPerfil()
++                                navController.popBackStack()
++                            },
++                            onNavigate         = { navController.navigate(it) },
++                            onLogout           = ::logout,
++                            onNavigateSettings = ::navigateSettings
++                        )
++                    }
++
+                     // ── HU-04: Alta/edición del perfil de comunidad ──────────
+                     composable(
+                         route           = PrematesRoute.EditarPerfil.route,
+diff --git a/app/src/main/java/ar/com/premates/data/repository/JugadoresZonaRepositoryFirestoreImpl.kt b/app/src/main/java/ar/com/premates/data/repository/JugadoresZonaRepositoryFirestoreImpl.kt
+index c2ae6c7..923c872 100644
+--- a/app/src/main/java/ar/com/premates/data/repository/JugadoresZonaRepositoryFirestoreImpl.kt
++++ b/app/src/main/java/ar/com/premates/data/repository/JugadoresZonaRepositoryFirestoreImpl.kt
+@@ -79,7 +79,8 @@ class JugadoresZonaRepositoryFirestoreImpl(
+                                 riotId = riotId,
+                                 fotoUrl = snapshot.getString(Usuarios.FOTO_URL),
+                                 discord = snapshot.getString(Usuarios.DISCORD)?.trim()?.ifBlank { null },
+-                                instagram = snapshot.getString(Usuarios.INSTAGRAM)?.trim()?.ifBlank { null }
++                                instagram = snapshot.getString(Usuarios.INSTAGRAM)?.trim()?.ifBlank { null },
++                                riotVerificado = snapshot.getBoolean(Usuarios.RIOT_VERIFICADO) == true
+                             )
+                         } else null
+                         trySend(Result.success(perfil))
+diff --git a/app/src/main/java/ar/com/premates/di/AppModule.kt b/app/src/main/java/ar/com/premates/di/AppModule.kt
+index 6d805c9..1ca2493 100644
+--- a/app/src/main/java/ar/com/premates/di/AppModule.kt
++++ b/app/src/main/java/ar/com/premates/di/AppModule.kt
+@@ -74,6 +74,9 @@ val appModule = module {
+     // HU-19: verificación por cambio de ícono.
+     factory { ar.com.premates.domain.usecase.IniciarVerificacionRiotUseCase(get()) }
+     factory { ar.com.premates.domain.usecase.ComprobarVerificacionRiotUseCase(get(), get(), get()) }
++    viewModel { (riotId: String) ->
++        ar.com.premates.presentation.viewmodel.perfil.VerificarRiotViewModel(riotId, get(), get())
++    }
+     viewModel { EditarPerfilViewModel(get(), get(), get(), get()) }
+     viewModel { ar.com.premates.presentation.viewmodel.perfil.MiPerfilViewModel(get(), get(), get()) }
+ 
+diff --git a/app/src/main/java/ar/com/premates/domain/model/JugadorEnZona.kt b/app/src/main/java/ar/com/premates/domain/model/JugadorEnZona.kt
+index 0f94650..1dc3ab8 100644
+--- a/app/src/main/java/ar/com/premates/domain/model/JugadorEnZona.kt
++++ b/app/src/main/java/ar/com/premates/domain/model/JugadorEnZona.kt
+@@ -11,7 +11,9 @@ data class PerfilJugadorZona(
+     val riotId: String,
+     val fotoUrl: String?,
+     val discord: String? = null,
+-    val instagram: String? = null
++    val instagram: String? = null,
++    /** HU-19: el Riot ID se verificó por cambio de ícono. */
++    val riotVerificado: Boolean = false
+ ) {
+     val tieneContacto: Boolean get() = !discord.isNullOrBlank() || !instagram.isNullOrBlank()
+ }
+diff --git a/app/src/main/java/ar/com/premates/presentation/navigation/PrematesRoute.kt b/app/src/main/java/ar/com/premates/presentation/navigation/PrematesRoute.kt
+index c3c934c..f15374e 100644
+--- a/app/src/main/java/ar/com/premates/presentation/navigation/PrematesRoute.kt
++++ b/app/src/main/java/ar/com/premates/presentation/navigation/PrematesRoute.kt
+@@ -9,6 +9,10 @@ sealed class PrematesRoute(val route: String) {
+     data object MiPerfil : PrematesRoute("mi_perfil")
+     /** HU-04: alta y edición del perfil de comunidad. */
+     data object EditarPerfil : PrematesRoute("editar_perfil")
++    /** HU-19: verificar el Riot ID por cambio de ícono. */
++    data object VerificarRiot : PrematesRoute("verificar_riot/{riotId}") {
++        fun createRoute(riotId: String) = "verificar_riot/${android.net.Uri.encode(riotId)}"
++    }
+     data object Settings : PrematesRoute("settings")
+     /** HU-07. `solicitar=true` abre el diálogo de ubicación al entrar (desde Cerca). */
+     data object Permisos : PrematesRoute("permisos?solicitar={solicitar}") {
+diff --git a/app/src/main/java/ar/com/premates/presentation/ui/perfil/MiPerfilScreen.kt b/app/src/main/java/ar/com/premates/presentation/ui/perfil/MiPerfilScreen.kt
+index c79eb8f..3a5683c 100644
+--- a/app/src/main/java/ar/com/premates/presentation/ui/perfil/MiPerfilScreen.kt
++++ b/app/src/main/java/ar/com/premates/presentation/ui/perfil/MiPerfilScreen.kt
+@@ -35,6 +35,7 @@ fun MiPerfilScreen(
+     estaLogueado: Boolean,
+     onIniciarSesion: () -> Unit,
+     onEditarPerfil: () -> Unit = {},
++    onVerificarCuenta: (String) -> Unit = {},
+     viewModel: MiPerfilViewModel = koinViewModel()
+ ) {
+     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+@@ -80,6 +81,8 @@ fun MiPerfilScreen(
+                         onNavigateSettings = onNavigateSettings,
+                         onLogout = onLogout,
+                         onEditarPerfil = onEditarPerfil,
++                        riotVerificado = state.usuario.riotVerificado,
++                        onVerificarCuenta = { onVerificarCuenta(state.usuario.riotId.trim()) },
+                         onVerPerfilCompleto = {
+                             onNavigate(PrematesRoute.Perfil.createRoute(state.perfilLol.nombre, state.perfilLol.tag))
+                         }
+@@ -114,7 +117,9 @@ private fun MiPerfilContent(
+     onEditarPerfil: () -> Unit,
+     onNavigateSettings: () -> Unit,
+     onLogout: () -> Unit,
+-    onVerPerfilCompleto: () -> Unit
++    onVerPerfilCompleto: () -> Unit,
++    riotVerificado: Boolean = false,
++    onVerificarCuenta: () -> Unit = {}
+ ) {
+ 
+     LazyColumn(
+@@ -134,6 +139,22 @@ private fun MiPerfilContent(
+             )
+         }
+ 
++        // ── HU-19: verificación del Riot ID ──────────────────────────────────
++        item {
++            if (riotVerificado) {
++                Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
++                    PremateBadge("Cuenta de Riot verificada")
++                }
++            } else {
++                PrematesButton(
++                    text = "Verificar que la cuenta es mía",
++                    onClick = onVerificarCuenta,
++                    variant = ButtonVariant.Outlined,
++                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
++                )
++            }
++        }
++
+         if (perfil.campeones.isNotEmpty()) {
+             item {
+                 SectionHeader(title = "Mains")
+diff --git a/app/src/main/java/ar/com/premates/presentation/ui/perfil/PerfilComunidadScreen.kt b/app/src/main/java/ar/com/premates/presentation/ui/perfil/PerfilComunidadScreen.kt
+index 8d4f0ac..b52591a 100644
+--- a/app/src/main/java/ar/com/premates/presentation/ui/perfil/PerfilComunidadScreen.kt
++++ b/app/src/main/java/ar/com/premates/presentation/ui/perfil/PerfilComunidadScreen.kt
+@@ -60,6 +60,7 @@ fun PerfilComunidadScreen(
+                 is PerfilComunidadUiState.Listo -> {
+                     ChampAvatar(actual.perfil.riotId.take(2).uppercase(), size = ChampSize.S64, imageUrl = actual.perfil.fotoUrl)
+                     Text(actual.perfil.riotId, style = MaterialTheme.typography.headlineSmall)
++                    if (actual.perfil.riotVerificado) PremateBadge("Cuenta de Riot verificada")
+                     ultimaVisita?.let { visita ->
+                         Text(
+                             textoUltimaVisita(visita, System.currentTimeMillis()),
+diff --git a/app/src/main/java/ar/com/premates/presentation/ui/perfil/VerificarRiotScreen.kt b/app/src/main/java/ar/com/premates/presentation/ui/perfil/VerificarRiotScreen.kt
+new file mode 100644
+index 0000000..e1221a5
+--- /dev/null
++++ b/app/src/main/java/ar/com/premates/presentation/ui/perfil/VerificarRiotScreen.kt
+@@ -0,0 +1,101 @@
++package ar.com.premates.presentation.ui.perfil
++
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Text
++import androidx.compose.runtime.*
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.text.style.TextAlign
++import androidx.compose.ui.unit.dp
++import androidx.lifecycle.compose.collectAsStateWithLifecycle
++import ar.com.premates.presentation.navigation.PrematesRoute
++import ar.com.premates.presentation.ui.components.*
++import ar.com.premates.presentation.viewmodel.perfil.VerificarRiotUiState
++import ar.com.premates.presentation.viewmodel.perfil.VerificarRiotViewModel
++import coil.compose.AsyncImage
++import kotlinx.coroutines.delay
++import org.koin.androidx.compose.koinViewModel
++import org.koin.core.parameter.parametersOf
++
++/** HU-19: verificar que el Riot ID es del usuario cambiando el ícono de perfil. */
++@Composable
++fun VerificarRiotScreen(
++    riotId: String,
++    onBack: () -> Unit,
++    onNavigate: (String) -> Unit,
++    onLogout: () -> Unit,
++    onNavigateSettings: () -> Unit,
++    viewModel: VerificarRiotViewModel = koinViewModel(parameters = { parametersOf(riotId) })
++) {
++    val estado by viewModel.estado.collectAsStateWithLifecycle()
++    PrematesScaffold(
++        currentRoute = PrematesRoute.VerificarRiot.route,
++        onNavigate = onNavigate,
++        onLogout = onLogout,
++        onNavigateSettings = onNavigateSettings,
++        title = "Verificar cuenta", showNavBar = false, showBack = true, onBack = onBack
++    ) { padding ->
++        Column(
++            Modifier.fillMaxSize().padding(padding).padding(24.dp),
++            horizontalAlignment = Alignment.CenterHorizontally,
++            verticalArrangement = Arrangement.spacedBy(16.dp)
++        ) {
++            when (val actual = estado) {
++                VerificarRiotUiState.Preparando -> PrematesLoaderScreen()
++                is VerificarRiotUiState.Error -> {
++                    Text(actual.mensaje, textAlign = TextAlign.Center)
++                    PrematesButton("Reintentar", viewModel::empezar)
++                }
++                VerificarRiotUiState.Vencida -> {
++                    Text("Se venció el plazo de 10 minutos.", textAlign = TextAlign.Center)
++                    PrematesButton("Pedir otro ícono", viewModel::empezar)
++                }
++                VerificarRiotUiState.Verificada -> {
++                    PremateBadge("Cuenta verificada")
++                    Text("Listo: $riotId es tuyo. Ya podés volver a tu ícono de siempre.", textAlign = TextAlign.Center)
++                    PrematesButton("Volver al perfil", onBack)
++                }
++                is VerificarRiotUiState.Desafio -> {
++                    Text(riotId, style = MaterialTheme.typography.titleLarge)
++                    Text(
++                        "En el cliente de League of Legends, poné este ícono de perfil y después tocá Verificar.",
++                        textAlign = TextAlign.Center
++                    )
++                    AsyncImage(
++                        model = actual.desafio.urlIcono,
++                        contentDescription = "Ícono que tenés que ponerte",
++                        modifier = Modifier.size(112.dp).clip(RoundedCornerShape(16.dp))
++                    )
++                    TiempoRestante(actual.desafio.venceEn)
++                    actual.aviso?.let {
++                        Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
++                    }
++                    PrematesButton(
++                        if (actual.comprobando) "Verificando…" else "Verificar",
++                        viewModel::verificar,
++                        enabled = !actual.comprobando,
++                        tall = true,
++                        modifier = Modifier.fillMaxWidth()
++                    )
++                }
++            }
++        }
++    }
++}
++
++@Composable
++private fun TiempoRestante(venceEn: Long) {
++    var ahora by remember { mutableLongStateOf(System.currentTimeMillis()) }
++    LaunchedEffect(venceEn) {
++        while (ahora < venceEn) { delay(1_000); ahora = System.currentTimeMillis() }
++    }
++    val segundos = ((venceEn - ahora).coerceAtLeast(0) / 1_000).toInt()
++    Text(
++        "Te quedan %d:%02d".format(segundos / 60, segundos % 60),
++        style = MaterialTheme.typography.bodyMedium,
++        color = MaterialTheme.colorScheme.onSurfaceVariant
++    )
++}
+diff --git a/app/src/main/java/ar/com/premates/presentation/viewmodel/perfil/VerificarRiotViewModel.kt b/app/src/main/java/ar/com/premates/presentation/viewmodel/perfil/VerificarRiotViewModel.kt
+new file mode 100644
+index 0000000..edccdb8
+--- /dev/null
++++ b/app/src/main/java/ar/com/premates/presentation/viewmodel/perfil/VerificarRiotViewModel.kt
+@@ -0,0 +1,74 @@
++package ar.com.premates.presentation.viewmodel.perfil
++
++import androidx.lifecycle.ViewModel
++import androidx.lifecycle.viewModelScope
++import ar.com.premates.domain.model.DesafioVerificacion
++import ar.com.premates.domain.model.ErrorCuentaRiot
++import ar.com.premates.domain.model.ResultadoVerificacion
++import ar.com.premates.domain.usecase.ComprobarVerificacionRiotUseCase
++import ar.com.premates.domain.usecase.IniciarVerificacionRiotUseCase
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.StateFlow
++import kotlinx.coroutines.flow.asStateFlow
++import kotlinx.coroutines.flow.update
++import kotlinx.coroutines.launch
++
++sealed interface VerificarRiotUiState {
++    data object Preparando : VerificarRiotUiState
++    data class Desafio(
++        val desafio: DesafioVerificacion,
++        val comprobando: Boolean = false,
++        val aviso: String? = null
++    ) : VerificarRiotUiState
++    data object Verificada : VerificarRiotUiState
++    data object Vencida : VerificarRiotUiState
++    data class Error(val mensaje: String) : VerificarRiotUiState
++}
++
++/** HU-19: pide un ícono, espera a que el usuario lo cambie en el cliente y comprueba. */
++class VerificarRiotViewModel(
++    private val riotId: String,
++    private val iniciar: IniciarVerificacionRiotUseCase,
++    private val comprobar: ComprobarVerificacionRiotUseCase
++) : ViewModel() {
++
++    private val _estado = MutableStateFlow<VerificarRiotUiState>(VerificarRiotUiState.Preparando)
++    val estado: StateFlow<VerificarRiotUiState> = _estado.asStateFlow()
++
++    init { empezar() }
++
++    fun empezar() {
++        _estado.value = VerificarRiotUiState.Preparando
++        viewModelScope.launch {
++            _estado.value = iniciar(riotId).fold(
++                onSuccess = { VerificarRiotUiState.Desafio(it) },
++                onFailure = { VerificarRiotUiState.Error(mensaje(it)) }
++            )
++        }
++    }
++
++    fun verificar() {
++        val actual = _estado.value as? VerificarRiotUiState.Desafio ?: return
++        if (actual.comprobando) return
++        _estado.value = actual.copy(comprobando = true, aviso = null)
++        viewModelScope.launch {
++            comprobar(actual.desafio).fold(
++                onSuccess = { resultado ->
++                    _estado.value = when (resultado) {
++                        ResultadoVerificacion.Verificada -> VerificarRiotUiState.Verificada
++                        ResultadoVerificacion.Vencida -> VerificarRiotUiState.Vencida
++                        ResultadoVerificacion.IconoDistinto -> actual.copy(
++                            aviso = "Riot todavía muestra otro ícono. Si ya lo cambiaste, esperá un minuto y volvé a probar."
++                        )
++                    }
++                },
++                onFailure = { error ->
++                    _estado.update { actual.copy(comprobando = false, aviso = mensaje(error)) }
++                }
++            )
++        }
++    }
++
++    private fun mensaje(error: Throwable) =
++        (error as? ErrorCuentaRiot)?.mensajeUsuario ?: error.message ?: "No pudimos verificar la cuenta."
++}
+-- 
+2.43.0
+

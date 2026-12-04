@@ -1,0 +1,482 @@
+From b1e199428f515d1244a1ba3a239e711533d56619 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 20:45:17 +0000
+Subject: [PATCH] =?UTF-8?q?feat(perfil):=20l=C3=B3gica=20de=20verificaci?=
+ =?UTF-8?q?=C3=B3n=20de=20la=20cuenta=20de=20Riot=20por=20=C3=ADcono=20(HU?=
+ =?UTF-8?q?-19)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- CuentaRiotRepository.obtenerIcono consulta el nuevo endpoint de la API.
+- IniciarVerificacionRiotUseCase elige un ícono por defecto distinto del
+  actual con 10 minutos de plazo.
+- ComprobarVerificacionRiotUseCase compara y guarda riotVerificado y puuid.
+- Editar el perfil conserva la verificación solo si no cambia el Riot ID.
+- Reglas de Firestore: aceptan riotVerificado y puuid (versión simple).
+
+Necesita el parche de la API (api/0007).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QnWGtkvMkg1wpQEt216sN5
+---
+ .../ar/com/premates/data/remote/ApiConfig.kt  |  4 ++
+ .../premates/data/remote/FirestoreContrato.kt |  6 ++
+ .../data/remote/dto/IconoCuentaDto.kt         | 14 +++++
+ .../CuentaRiotRepositoryRemoteImpl.kt         | 18 ++++--
+ .../PerfilRepositoryFirestoreImpl.kt          | 27 ++++++++-
+ .../main/java/ar/com/premates/di/AppModule.kt |  3 +
+ .../premates/domain/model/UsuarioPerfil.kt    |  4 +-
+ .../premates/domain/model/VerificacionRiot.kt | 36 +++++++++++
+ .../domain/repository/CuentaRiotRepository.kt |  5 ++
+ .../domain/repository/PerfilRepository.kt     |  6 ++
+ .../ComprobarVerificacionRiotUseCase.kt       | 32 ++++++++++
+ .../usecase/IniciarVerificacionRiotUseCase.kt | 27 +++++++++
+ .../domain/VerificacionRiotUseCaseTest.kt     | 59 +++++++++++++++++++
+ .../presentation/EditarPerfilViewModelTest.kt |  2 +
+ .../presentation/MiPerfilViewModelTest.kt     |  1 +
+ firestore.rules                               |  8 ++-
+ 16 files changed, 243 insertions(+), 9 deletions(-)
+ create mode 100644 app/src/main/java/ar/com/premates/data/remote/dto/IconoCuentaDto.kt
+ create mode 100644 app/src/main/java/ar/com/premates/domain/model/VerificacionRiot.kt
+ create mode 100644 app/src/main/java/ar/com/premates/domain/usecase/ComprobarVerificacionRiotUseCase.kt
+ create mode 100644 app/src/main/java/ar/com/premates/domain/usecase/IniciarVerificacionRiotUseCase.kt
+ create mode 100644 app/src/test/java/ar/com/premates/domain/VerificacionRiotUseCaseTest.kt
+
+diff --git a/app/src/main/java/ar/com/premates/data/remote/ApiConfig.kt b/app/src/main/java/ar/com/premates/data/remote/ApiConfig.kt
+index 133023e..d88d3d6 100644
+--- a/app/src/main/java/ar/com/premates/data/remote/ApiConfig.kt
++++ b/app/src/main/java/ar/com/premates/data/remote/ApiConfig.kt
+@@ -23,6 +23,10 @@ object ApiConfig {
+         fun cuenta(nombre: String, tag: String): String =
+             "$BASE_URL/cuentas/${Uri.encode(nombre)}/${Uri.encode(tag)}"
+ 
++        /** HU-19: ícono actual de la cuenta, para verificarla. */
++        fun iconoCuenta(nombre: String, tag: String): String =
++            "$BASE_URL/cuentas/${Uri.encode(nombre)}/${Uri.encode(tag)}/icono"
++
+         fun jugador(nombre: String, tag: String): String =
+             "$BASE_URL/jugadores/${Uri.encode(nombre)}/${Uri.encode(tag)}"
+ 
+diff --git a/app/src/main/java/ar/com/premates/data/remote/FirestoreContrato.kt b/app/src/main/java/ar/com/premates/data/remote/FirestoreContrato.kt
+index 04972be..d1c34a9 100644
+--- a/app/src/main/java/ar/com/premates/data/remote/FirestoreContrato.kt
++++ b/app/src/main/java/ar/com/premates/data/remote/FirestoreContrato.kt
+@@ -36,6 +36,12 @@ object FirestoreContrato {
+ 
+         /** Boolean. Si es false, no se registra la presencia ni se avisa por esta persona. */
+         const val VISIBLE = "visible"
++
++        /** Boolean o ausente. HU-19: el Riot ID se verificó por cambio de ícono. */
++        const val RIOT_VERIFICADO = "riotVerificado"
++
++        /** String o ausente. HU-19: puuid de la cuenta verificada. */
++        const val PUUID = "puuid"
+     }
+ 
+     /**
+diff --git a/app/src/main/java/ar/com/premates/data/remote/dto/IconoCuentaDto.kt b/app/src/main/java/ar/com/premates/data/remote/dto/IconoCuentaDto.kt
+new file mode 100644
+index 0000000..5ac975b
+--- /dev/null
++++ b/app/src/main/java/ar/com/premates/data/remote/dto/IconoCuentaDto.kt
+@@ -0,0 +1,14 @@
++package ar.com.premates.data.remote.dto
++
++import ar.com.premates.domain.model.IconoCuentaRiot
++import kotlinx.serialization.Serializable
++
++@Serializable
++data class IconoCuentaDto(
++    val puuid: String,
++    val iconoId: Int,
++    val iconoUrl: String,
++    val urlBaseIconos: String
++) {
++    fun toDomain() = IconoCuentaRiot(puuid = puuid, iconoId = iconoId, urlBaseIconos = urlBaseIconos)
++}
+diff --git a/app/src/main/java/ar/com/premates/data/repository/CuentaRiotRepositoryRemoteImpl.kt b/app/src/main/java/ar/com/premates/data/repository/CuentaRiotRepositoryRemoteImpl.kt
+index 8bbcd8a..a1807ea 100644
+--- a/app/src/main/java/ar/com/premates/data/repository/CuentaRiotRepositoryRemoteImpl.kt
++++ b/app/src/main/java/ar/com/premates/data/repository/CuentaRiotRepositoryRemoteImpl.kt
+@@ -1,18 +1,28 @@
+ package ar.com.premates.data.repository
+ 
+ import ar.com.premates.data.remote.ApiConfig
+-import ar.com.premates.domain.repository.CuentaRiotRepository
++import ar.com.premates.data.remote.dto.IconoCuentaDto
+ import ar.com.premates.domain.model.ErrorCuentaRiot
++import ar.com.premates.domain.model.IconoCuentaRiot
++import ar.com.premates.domain.repository.CuentaRiotRepository
+ import io.ktor.client.HttpClient
++import io.ktor.client.call.body
+ import io.ktor.client.request.get
++import io.ktor.client.statement.HttpResponse
+ import io.ktor.http.isSuccess
+ import kotlinx.coroutines.CancellationException
+ 
+ class CuentaRiotRepositoryRemoteImpl(private val client: HttpClient) : CuentaRiotRepository {
+-    override suspend fun verificar(nombre: String, tag: String): Result<Unit> = try {
+-        val response = client.get(ApiConfig.Endpoints.cuenta(nombre, tag))
++    override suspend fun verificar(nombre: String, tag: String): Result<Unit> =
++        consultar(ApiConfig.Endpoints.cuenta(nombre, tag)) { }
++
++    override suspend fun obtenerIcono(nombre: String, tag: String): Result<IconoCuentaRiot> =
++        consultar(ApiConfig.Endpoints.iconoCuenta(nombre, tag)) { it.body<IconoCuentaDto>().toDomain() }
++
++    private suspend fun <T> consultar(url: String, leer: suspend (HttpResponse) -> T): Result<T> = try {
++        val response = client.get(url)
+         if (response.status.isSuccess()) {
+-            Result.success(Unit)
++            Result.success(leer(response))
+         } else {
+             val motivo = when (response.status.value) {
+                 404 -> ErrorCuentaRiot.Motivo.NO_EXISTE
+diff --git a/app/src/main/java/ar/com/premates/data/repository/PerfilRepositoryFirestoreImpl.kt b/app/src/main/java/ar/com/premates/data/repository/PerfilRepositoryFirestoreImpl.kt
+index 62ed854..c7bf3cc 100644
+--- a/app/src/main/java/ar/com/premates/data/repository/PerfilRepositoryFirestoreImpl.kt
++++ b/app/src/main/java/ar/com/premates/data/repository/PerfilRepositoryFirestoreImpl.kt
+@@ -35,7 +35,8 @@ class PerfilRepositoryFirestoreImpl(
+             region    = snap.getString(FirestoreContrato.Usuarios.REGION)    ?: "",
+             discord   = snap.getString(FirestoreContrato.Usuarios.DISCORD)   ?: "",
+             instagram = snap.getString(FirestoreContrato.Usuarios.INSTAGRAM) ?: "",
+-            visible   = snap.getBoolean(FirestoreContrato.Usuarios.VISIBLE)  ?: false
++            visible   = snap.getBoolean(FirestoreContrato.Usuarios.VISIBLE)  ?: false,
++            riotVerificado = snap.getBoolean(FirestoreContrato.Usuarios.RIOT_VERIFICADO) ?: false
+         )
+     }
+ 
+@@ -57,12 +58,34 @@ class PerfilRepositoryFirestoreImpl(
+         val documento = col.document(perfil.uid)
+         firestore.runTransaction { transaction ->
+             val actual = transaction.get(documento)
+-            transaction.set(documento, data + (FirestoreContrato.Usuarios.VISIBLE to
++            // HU-19: la verificación sigue valiendo solo si no cambió el Riot ID.
++            val verificacion = if (actual.getString(FirestoreContrato.Usuarios.RIOT_ID) == perfil.riotId &&
++                actual.getBoolean(FirestoreContrato.Usuarios.RIOT_VERIFICADO) == true
++            ) mapOf(
++                FirestoreContrato.Usuarios.RIOT_VERIFICADO to true,
++                FirestoreContrato.Usuarios.PUUID to actual.getString(FirestoreContrato.Usuarios.PUUID)
++            ) else emptyMap()
++            transaction.set(documento, data + verificacion + (FirestoreContrato.Usuarios.VISIBLE to
+                 (actual.getBoolean(FirestoreContrato.Usuarios.VISIBLE) ?: perfil.visible)))
+             Unit
+         }.await()
+     }
+ 
++    override suspend fun marcarRiotVerificado(uid: String, riotId: String, puuid: String): Result<Unit> = resultado {
++        val documento = col.document(uid)
++        firestore.runTransaction { transaction ->
++            val actual = transaction.get(documento)
++            if (actual.getString(FirestoreContrato.Usuarios.RIOT_ID) != riotId) {
++                throw ErrorPerfil(ErrorPerfil.Motivo.DATOS_INVALIDOS)
++            }
++            transaction.update(documento, mapOf(
++                FirestoreContrato.Usuarios.RIOT_VERIFICADO to true,
++                FirestoreContrato.Usuarios.PUUID to puuid
++            ))
++            Unit
++        }.await()
++    }
++
+     private suspend fun <T> resultado(accion: suspend () -> T): Result<T> = try {
+         Result.success(accion())
+     } catch (e: CancellationException) {
+diff --git a/app/src/main/java/ar/com/premates/di/AppModule.kt b/app/src/main/java/ar/com/premates/di/AppModule.kt
+index a018164..6d805c9 100644
+--- a/app/src/main/java/ar/com/premates/di/AppModule.kt
++++ b/app/src/main/java/ar/com/premates/di/AppModule.kt
+@@ -71,6 +71,9 @@ val appModule = module {
+     factory { GuardarPerfilUseCase(get()) }
+     single<CuentaRiotRepository> { CuentaRiotRepositoryRemoteImpl(get()) }
+     factory { VerificarCuentaRiotUseCase(get()) }
++    // HU-19: verificación por cambio de ícono.
++    factory { ar.com.premates.domain.usecase.IniciarVerificacionRiotUseCase(get()) }
++    factory { ar.com.premates.domain.usecase.ComprobarVerificacionRiotUseCase(get(), get(), get()) }
+     viewModel { EditarPerfilViewModel(get(), get(), get(), get()) }
+     viewModel { ar.com.premates.presentation.viewmodel.perfil.MiPerfilViewModel(get(), get(), get()) }
+ 
+diff --git a/app/src/main/java/ar/com/premates/domain/model/UsuarioPerfil.kt b/app/src/main/java/ar/com/premates/domain/model/UsuarioPerfil.kt
+index 3a8a305..a502f11 100644
+--- a/app/src/main/java/ar/com/premates/domain/model/UsuarioPerfil.kt
++++ b/app/src/main/java/ar/com/premates/domain/model/UsuarioPerfil.kt
+@@ -16,6 +16,8 @@ data class UsuarioPerfil(
+     val discord: String = "",
+     /** Handle de Instagram, texto libre. */
+     val instagram: String = "",
+-    val visible: Boolean = false
++    val visible: Boolean = false,
++    /** HU-19: se pierde si cambia el Riot ID. */
++    val riotVerificado: Boolean = false
+ )
+ 
+diff --git a/app/src/main/java/ar/com/premates/domain/model/VerificacionRiot.kt b/app/src/main/java/ar/com/premates/domain/model/VerificacionRiot.kt
+new file mode 100644
+index 0000000..d508c44
+--- /dev/null
++++ b/app/src/main/java/ar/com/premates/domain/model/VerificacionRiot.kt
+@@ -0,0 +1,36 @@
++package ar.com.premates.domain.model
++
++import kotlin.random.Random
++import kotlin.time.Duration
++import kotlin.time.Duration.Companion.minutes
++
++/** Ícono actual de una cuenta de Riot, según la API de Premates (HU-19). */
++data class IconoCuentaRiot(val puuid: String, val iconoId: Int, val urlBaseIconos: String)
++
++/** Lo que se le pide al usuario: ponerse [iconoPedido] antes de [venceEn]. */
++data class DesafioVerificacion(
++    val riotId: String,
++    val iconoPedido: Int,
++    val urlIcono: String,
++    val venceEn: Long
++)
++
++sealed interface ResultadoVerificacion {
++    data object Verificada : ResultadoVerificacion
++    /** Riot todavía muestra otro ícono: puede tardar un minuto en actualizarse. */
++    data object IconoDistinto : ResultadoVerificacion
++    data object Vencida : ResultadoVerificacion
++}
++
++/**
++ * Verificación por cambio de ícono (HU-19). Riot Sign On quedó descartado: pide una
++ * clave de producción y semanas de revisión.
++ */
++object ReglasVerificacion {
++    /** Íconos que tiene cualquier cuenta desde el inicio. */
++    val ICONOS_POR_DEFECTO = 0..28
++    val PLAZO: Duration = 10.minutes
++
++    fun elegirIcono(actual: Int, random: Random = Random): Int =
++        ICONOS_POR_DEFECTO.filter { it != actual }.random(random)
++}
+diff --git a/app/src/main/java/ar/com/premates/domain/repository/CuentaRiotRepository.kt b/app/src/main/java/ar/com/premates/domain/repository/CuentaRiotRepository.kt
+index d2b4c8c..da265af 100644
+--- a/app/src/main/java/ar/com/premates/domain/repository/CuentaRiotRepository.kt
++++ b/app/src/main/java/ar/com/premates/domain/repository/CuentaRiotRepository.kt
+@@ -1,5 +1,10 @@
+ package ar.com.premates.domain.repository
+ 
++import ar.com.premates.domain.model.IconoCuentaRiot
++
+ interface CuentaRiotRepository {
+     suspend fun verificar(nombre: String, tag: String): Result<Unit>
++
++    /** HU-19: puuid e ícono actual de la cuenta. Falla con `ErrorCuentaRiot`. */
++    suspend fun obtenerIcono(nombre: String, tag: String): Result<IconoCuentaRiot>
+ }
+diff --git a/app/src/main/java/ar/com/premates/domain/repository/PerfilRepository.kt b/app/src/main/java/ar/com/premates/domain/repository/PerfilRepository.kt
+index c5bcf53..b771304 100644
+--- a/app/src/main/java/ar/com/premates/domain/repository/PerfilRepository.kt
++++ b/app/src/main/java/ar/com/premates/domain/repository/PerfilRepository.kt
+@@ -17,5 +17,11 @@ interface PerfilRepository {
+      * Crea o sobreescribe el documento `usuarios/{uid}` con los datos de [perfil].
+      */
+     suspend fun guardarPerfil(perfil: UsuarioPerfil): Result<Unit>
++
++    /**
++     * HU-19: marca el Riot ID como verificado. Solo si el perfil sigue teniendo ese
++     * [riotId] (si lo cambió mientras verificaba, falla y no marca nada).
++     */
++    suspend fun marcarRiotVerificado(uid: String, riotId: String, puuid: String): Result<Unit>
+ }
+ 
+diff --git a/app/src/main/java/ar/com/premates/domain/usecase/ComprobarVerificacionRiotUseCase.kt b/app/src/main/java/ar/com/premates/domain/usecase/ComprobarVerificacionRiotUseCase.kt
+new file mode 100644
+index 0000000..789a352
+--- /dev/null
++++ b/app/src/main/java/ar/com/premates/domain/usecase/ComprobarVerificacionRiotUseCase.kt
+@@ -0,0 +1,32 @@
++package ar.com.premates.domain.usecase
++
++import ar.com.premates.domain.model.DesafioVerificacion
++import ar.com.premates.domain.model.ResultadoVerificacion
++import ar.com.premates.domain.repository.CuentaRiotRepository
++import ar.com.premates.domain.repository.PerfilRepository
++import ar.com.premates.domain.repository.SesionRepository
++
++/**
++ * HU-19, paso 2: si la cuenta ya tiene el ícono pedido, guarda `riotVerificado` y el puuid.
++ *
++ * Versión simple: la comparación la hace el celular. La versión robusta (que la haga la
++ * API y las reglas no dejen escribir `riotVerificado` desde el celular) queda anotada en
++ * la HU para la defensa.
++ */
++class ComprobarVerificacionRiotUseCase(
++    private val cuentaRiot: CuentaRiotRepository,
++    private val perfil: PerfilRepository,
++    private val sesion: SesionRepository,
++    private val reloj: () -> Long = System::currentTimeMillis
++) {
++    suspend operator fun invoke(desafio: DesafioVerificacion): Result<ResultadoVerificacion> = runCatching {
++        if (reloj() > desafio.venceEn) return@runCatching ResultadoVerificacion.Vencida
++        val nombre = desafio.riotId.substringBefore('#').trim()
++        val tag = desafio.riotId.substringAfter('#').trim()
++        val actual = cuentaRiot.obtenerIcono(nombre, tag).getOrThrow()
++        if (actual.iconoId != desafio.iconoPedido) return@runCatching ResultadoVerificacion.IconoDistinto
++        val uid = sesion.uidActual() ?: error("Iniciá sesión para verificar tu cuenta.")
++        perfil.marcarRiotVerificado(uid, desafio.riotId, actual.puuid).getOrThrow()
++        ResultadoVerificacion.Verificada
++    }
++}
+diff --git a/app/src/main/java/ar/com/premates/domain/usecase/IniciarVerificacionRiotUseCase.kt b/app/src/main/java/ar/com/premates/domain/usecase/IniciarVerificacionRiotUseCase.kt
+new file mode 100644
+index 0000000..754cc04
+--- /dev/null
++++ b/app/src/main/java/ar/com/premates/domain/usecase/IniciarVerificacionRiotUseCase.kt
+@@ -0,0 +1,27 @@
++package ar.com.premates.domain.usecase
++
++import ar.com.premates.domain.model.DesafioVerificacion
++import ar.com.premates.domain.model.ReglasVerificacion
++import ar.com.premates.domain.repository.CuentaRiotRepository
++import kotlin.random.Random
++
++/** HU-19, paso 1: consulta el ícono actual y elige otro por defecto para pedirle al usuario. */
++class IniciarVerificacionRiotUseCase(
++    private val cuentaRiot: CuentaRiotRepository,
++    private val reloj: () -> Long = System::currentTimeMillis,
++    private val random: Random = Random
++) {
++    suspend operator fun invoke(riotId: String): Result<DesafioVerificacion> {
++        val nombre = riotId.substringBefore('#').trim()
++        val tag = riotId.substringAfter('#').trim()
++        return cuentaRiot.obtenerIcono(nombre, tag).map { actual ->
++            val pedido = ReglasVerificacion.elegirIcono(actual.iconoId, random)
++            DesafioVerificacion(
++                riotId = riotId,
++                iconoPedido = pedido,
++                urlIcono = "${actual.urlBaseIconos}$pedido.png",
++                venceEn = reloj() + ReglasVerificacion.PLAZO.inWholeMilliseconds
++            )
++        }
++    }
++}
+diff --git a/app/src/test/java/ar/com/premates/domain/VerificacionRiotUseCaseTest.kt b/app/src/test/java/ar/com/premates/domain/VerificacionRiotUseCaseTest.kt
+new file mode 100644
+index 0000000..6be0b06
+--- /dev/null
++++ b/app/src/test/java/ar/com/premates/domain/VerificacionRiotUseCaseTest.kt
+@@ -0,0 +1,59 @@
++package ar.com.premates.domain
++
++import ar.com.premates.domain.model.IconoCuentaRiot
++import ar.com.premates.domain.model.ReglasVerificacion
++import ar.com.premates.domain.model.ResultadoVerificacion
++import ar.com.premates.domain.model.UsuarioPerfil
++import ar.com.premates.domain.repository.CuentaRiotRepository
++import ar.com.premates.domain.repository.PerfilRepository
++import ar.com.premates.domain.usecase.ComprobarVerificacionRiotUseCase
++import ar.com.premates.domain.usecase.IniciarVerificacionRiotUseCase
++import kotlinx.coroutines.test.runTest
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNotEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++import kotlin.random.Random
++
++class VerificacionRiotUseCaseTest {
++    private var iconoActual = 7
++    private val riot = object : CuentaRiotRepository {
++        override suspend fun verificar(nombre: String, tag: String) = Result.success(Unit)
++        override suspend fun obtenerIcono(nombre: String, tag: String) =
++            Result.success(IconoCuentaRiot("puuid-1", iconoActual, "https://ddragon/img/profileicon/"))
++    }
++    val marcados = mutableListOf<Triple<String, String, String>>()
++    private val perfiles = object : PerfilRepository {
++        override suspend fun obtenerPerfil(uid: String) = Result.success<UsuarioPerfil?>(null)
++        override suspend fun guardarPerfil(perfil: UsuarioPerfil) = Result.success(Unit)
++        override suspend fun marcarRiotVerificado(uid: String, riotId: String, puuid: String): Result<Unit> {
++            marcados += Triple(uid, riotId, puuid); return Result.success(Unit)
++        }
++    }
++    private var ahora = 1_000L
++    private val iniciar = IniciarVerificacionRiotUseCase(riot, { ahora }, Random(42))
++    private val comprobar = ComprobarVerificacionRiotUseCase(riot, perfiles, FakeSesion("yo")) { ahora }
++
++    @Test fun `pide un icono por defecto distinto del actual con 10 minutos de plazo`() = runTest {
++        repeat(30) { iconoActual = it % 29
++            val desafio = iniciar("Player#LAS").getOrThrow()
++            assertNotEquals(iconoActual, desafio.iconoPedido)
++            assertTrue(desafio.iconoPedido in ReglasVerificacion.ICONOS_POR_DEFECTO)
++            assertEquals("https://ddragon/img/profileicon/${desafio.iconoPedido}.png", desafio.urlIcono)
++            assertEquals(1_000L + 600_000L, desafio.venceEn)
++        }
++    }
++
++    @Test fun `verifica solo con el icono pedido y dentro del plazo`() = runTest {
++        val desafio = iniciar("Player#LAS").getOrThrow()
++        assertEquals(ResultadoVerificacion.IconoDistinto, comprobar(desafio).getOrThrow())
++        assertTrue(marcados.isEmpty())
++
++        iconoActual = desafio.iconoPedido
++        assertEquals(ResultadoVerificacion.Verificada, comprobar(desafio).getOrThrow())
++        assertEquals(Triple("yo", "Player#LAS", "puuid-1"), marcados.single())
++
++        ahora = desafio.venceEn + 1
++        assertEquals(ResultadoVerificacion.Vencida, comprobar(desafio).getOrThrow())
++    }
++}
+diff --git a/app/src/test/java/ar/com/premates/presentation/EditarPerfilViewModelTest.kt b/app/src/test/java/ar/com/premates/presentation/EditarPerfilViewModelTest.kt
+index b7cedcd..bc53130 100644
+--- a/app/src/test/java/ar/com/premates/presentation/EditarPerfilViewModelTest.kt
++++ b/app/src/test/java/ar/com/premates/presentation/EditarPerfilViewModelTest.kt
+@@ -30,6 +30,7 @@ class EditarPerfilViewModelTest {
+             esperaRiot?.await()
+             return resultadoRiot
+         }
++        override suspend fun obtenerIcono(nombre: String, tag: String): Result<IconoCuentaRiot> = error("unused")
+     }
+     private val login = object : LoginRepository {
+         override fun uidActual() = uid
+@@ -54,6 +55,7 @@ class EditarPerfilViewModelTest {
+             usuario = perfil
+             return Result.success(Unit)
+         }
++        override suspend fun marcarRiotVerificado(uid: String, riotId: String, puuid: String): Result<Unit> = error("unused")
+     }
+     @Before fun setup() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
+     @After fun cleanup() { Dispatchers.resetMain() }
+diff --git a/app/src/test/java/ar/com/premates/presentation/MiPerfilViewModelTest.kt b/app/src/test/java/ar/com/premates/presentation/MiPerfilViewModelTest.kt
+index 5766059..c4c6c64 100644
+--- a/app/src/test/java/ar/com/premates/presentation/MiPerfilViewModelTest.kt
++++ b/app/src/test/java/ar/com/premates/presentation/MiPerfilViewModelTest.kt
+@@ -29,6 +29,7 @@ class MiPerfilViewModelTest {
+     private val perfiles = object : PerfilRepository {
+         override suspend fun obtenerPerfil(uid: String) = Result.success(usuario)
+         override suspend fun guardarPerfil(perfil: UsuarioPerfil): Result<Unit> { usuario = perfil; return Result.success(Unit) }
++        override suspend fun marcarRiotVerificado(uid: String, riotId: String, puuid: String): Result<Unit> = error("unused")
+     }
+     private val riot = object : BuscadorRepository {
+         override suspend fun obtenerRecientes() = emptyList<BusquedaReciente>()
+diff --git a/firestore.rules b/firestore.rules
+index 17abe31..13a01a0 100644
+--- a/firestore.rules
++++ b/firestore.rules
+@@ -36,7 +36,8 @@ service cloud.firestore {
+         let u = request.resource.data;
+         return u.keys().hasAll(['nombre', 'riotId', 'visible'])
+           && u.keys().hasOnly(['nombre', 'fotoUrl', 'riotId', 'region',
+-                               'discord', 'instagram', 'visible'])
++                               'discord', 'instagram', 'visible',
++                               'riotVerificado', 'puuid'])
+           && u.nombre is string && u.nombre.size() > 0 && u.nombre.size() <= 100
+           // Riot ID obligatorio: "Nombre#TAG" (nombre de 3 a 16, tag de 3 a 5).
+           && u.riotId is string && u.riotId.matches('^[^#]{3,16}#[^#\\s]{3,5}$')
+@@ -44,7 +45,10 @@ service cloud.firestore {
+           && stringOpcional(u, 'fotoUrl', 2048)
+           && stringOpcional(u, 'region', 10)
+           && stringOpcional(u, 'discord', 50)
+-          && stringOpcional(u, 'instagram', 50);
++          && stringOpcional(u, 'instagram', 50)
++          // HU-19 (versión simple): lo escribe el celular tras comparar el ícono.
++          && (!('riotVerificado' in u) || u.riotVerificado is bool)
++          && stringOpcional(u, 'puuid', 100);
+       }
+ 
+       // Cada uno lee el suyo; los demás, solo si es visible.
+-- 
+2.43.0
+
