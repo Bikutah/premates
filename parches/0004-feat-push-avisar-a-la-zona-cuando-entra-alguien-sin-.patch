@@ -1,0 +1,326 @@
+From b488ed29a57cc1bfd86138c7d585dde831559ded Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 20:36:56 +0000
+Subject: [PATCH] feat(push): avisar a la zona cuando entra alguien, sin
+ servidor (HU-13)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Con el plan Spark no hay Cloud Functions. Mientras el usuario está en
+una zona, la app escucha presencias de esa zona en Firestore y muestra
+un aviso local por cada jugador visible que entra. La primera lista es
+la base (no se avisa a los que ya estaban). Solo funciona con la app
+viva. El aviso lleva el uid para abrir el perfil (HU-14).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QnWGtkvMkg1wpQEt216sN5
+---
+ .../ar/com/premates/PrematesApplication.kt    |  7 ++
+ .../NotificacionesRepositoryImpl.kt           | 24 +++++--
+ .../java/ar/com/premates/di/ZonaModule.kt     |  2 +
+ .../premates/domain/model/LlegadaJugador.kt   |  4 ++
+ .../repository/NotificacionesRepository.kt    |  4 ++
+ .../usecase/ObservarLlegadasAZonaUseCase.kt   | 67 +++++++++++++++++++
+ .../ObservarLlegadasAZonaUseCaseTest.kt       | 66 ++++++++++++++++++
+ .../java/ar/com/premates/domain/ZonaFakes.kt  |  4 ++
+ 8 files changed, 173 insertions(+), 5 deletions(-)
+ create mode 100644 app/src/main/java/ar/com/premates/domain/model/LlegadaJugador.kt
+ create mode 100644 app/src/main/java/ar/com/premates/domain/usecase/ObservarLlegadasAZonaUseCase.kt
+ create mode 100644 app/src/test/java/ar/com/premates/domain/ObservarLlegadasAZonaUseCaseTest.kt
+
+diff --git a/app/src/main/java/ar/com/premates/PrematesApplication.kt b/app/src/main/java/ar/com/premates/PrematesApplication.kt
+index a2a7d0f..31f4547 100644
+--- a/app/src/main/java/ar/com/premates/PrematesApplication.kt
++++ b/app/src/main/java/ar/com/premates/PrematesApplication.kt
+@@ -3,7 +3,9 @@ package ar.com.premates
+ import android.app.Application
+ import ar.com.premates.di.appModule
+ import ar.com.premates.di.zonaModule
++import ar.com.premates.domain.repository.NotificacionesRepository
+ import ar.com.premates.domain.usecase.MonitorearZonasUseCase
++import ar.com.premates.domain.usecase.ObservarLlegadasAZonaUseCase
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.SupervisorJob
+@@ -34,5 +36,10 @@ class PrematesApplication : Application() {
+         val monitorearZonas: MonitorearZonasUseCase = get()
+         appScope.launch { monitorearZonas() }
+ 
++        // HU-13: mientras estoy en la zona, aviso cuando llega otro jugador visible.
++        val observarLlegadas: ObservarLlegadasAZonaUseCase = get()
++        val notificaciones: NotificacionesRepository = get()
++        appScope.launch { observarLlegadas().collect(notificaciones::notificarLlegadaDeOtro) }
++
+     }
+ }
+diff --git a/app/src/main/java/ar/com/premates/data/repository/NotificacionesRepositoryImpl.kt b/app/src/main/java/ar/com/premates/data/repository/NotificacionesRepositoryImpl.kt
+index 5e69792..f1af880 100644
+--- a/app/src/main/java/ar/com/premates/data/repository/NotificacionesRepositoryImpl.kt
++++ b/app/src/main/java/ar/com/premates/data/repository/NotificacionesRepositoryImpl.kt
+@@ -12,6 +12,7 @@ import androidx.core.app.NotificationManagerCompat
+ import androidx.core.content.ContextCompat
+ import ar.com.premates.MainActivity
+ import ar.com.premates.R
++import ar.com.premates.domain.model.LlegadaJugador
+ import ar.com.premates.domain.model.Zona
+ import ar.com.premates.domain.repository.NotificacionesRepository
+ 
+@@ -35,7 +36,14 @@ class NotificacionesRepositoryImpl(
+         texto  = if (aparecia) "Ya no aparecés en la zona. ¡Nos vemos en la Grieta!" else "¡Nos vemos en la Grieta!"
+     )
+ 
+-    private fun mostrar(id: Int, titulo: String, texto: String) {
++    override fun notificarLlegadaDeOtro(llegada: LlegadaJugador) = mostrar(
++        id     = "llegada-otro-${llegada.zona.id}-${llegada.uid}".hashCode(),
++        titulo = "${llegada.riotId} llegó a ${llegada.zona.nombre}",
++        texto  = "Tocá para ver su perfil y contactarlo.",
++        perfilUid = llegada.uid
++    )
++
++    private fun mostrar(id: Int, titulo: String, texto: String, perfilUid: String? = null) {
+         // Sin permiso (o con las notificaciones apagadas) no se muestra nada.
+         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+@@ -44,10 +52,14 @@ class NotificacionesRepositoryImpl(
+         if (!manager.areNotificationsEnabled()) return
+ 
+         crearCanal()
++        val intent = Intent(context, MainActivity::class.java)
++            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
++        // HU-14: el uid viaja en el intent para abrir el perfil de quien llegó.
++        perfilUid?.let { intent.putExtra(EXTRA_PERFIL_UID, it) }
+         val abrirApp = PendingIntent.getActivity(
+             context,
+-            0,
+-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
++            id, // requestCode distinto por aviso: si no, Android reusa el extra del anterior.
++            intent,
+             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+         )
+         val notificacion = NotificationCompat.Builder(context, CANAL_ZONA)
+@@ -71,8 +83,10 @@ class NotificacionesRepositoryImpl(
+         )
+     }
+ 
+-    private companion object {
+-        const val CANAL_ZONA = "zona"
++    companion object {
++        private const val CANAL_ZONA = "zona"
++        /** Extra del intent con el uid del perfil a abrir (HU-14). */
++        const val EXTRA_PERFIL_UID = "ar.com.premates.PERFIL_UID"
+     }
+ }
+ 
+diff --git a/app/src/main/java/ar/com/premates/di/ZonaModule.kt b/app/src/main/java/ar/com/premates/di/ZonaModule.kt
+index d30cf61..cd830a2 100644
+--- a/app/src/main/java/ar/com/premates/di/ZonaModule.kt
++++ b/app/src/main/java/ar/com/premates/di/ZonaModule.kt
+@@ -78,6 +78,8 @@ val zonaModule = module {
+         ar.com.premates.data.repository.JugadoresZonaRepositoryFirestoreImpl(get())
+     }
+     factory { ar.com.premates.domain.usecase.ObservarJugadoresEnZonaUseCase(get(), get()) }
++    // HU-13: avisos de llegada sin servidor, escuchando Firestore.
++    factory { ar.com.premates.domain.usecase.ObservarLlegadasAZonaUseCase(get(), get(), get(), get()) }
+     viewModel { CercaZonaViewModel(get(), get(), get(), get(), get()) }
+     viewModel { (uid: String) -> ar.com.premates.presentation.viewmodel.perfil.PerfilComunidadViewModel(uid, get()) }
+ 
+diff --git a/app/src/main/java/ar/com/premates/domain/model/LlegadaJugador.kt b/app/src/main/java/ar/com/premates/domain/model/LlegadaJugador.kt
+new file mode 100644
+index 0000000..358abea
+--- /dev/null
++++ b/app/src/main/java/ar/com/premates/domain/model/LlegadaJugador.kt
+@@ -0,0 +1,4 @@
++package ar.com.premates.domain.model
++
++/** Otro jugador visible entró a una zona donde está el usuario (HU-13). */
++data class LlegadaJugador(val zona: Zona, val uid: String, val riotId: String)
+diff --git a/app/src/main/java/ar/com/premates/domain/repository/NotificacionesRepository.kt b/app/src/main/java/ar/com/premates/domain/repository/NotificacionesRepository.kt
+index 3d372ea..e6c2e77 100644
+--- a/app/src/main/java/ar/com/premates/domain/repository/NotificacionesRepository.kt
++++ b/app/src/main/java/ar/com/premates/domain/repository/NotificacionesRepository.kt
+@@ -1,5 +1,6 @@
+ package ar.com.premates.domain.repository
+ 
++import ar.com.premates.domain.model.LlegadaJugador
+ import ar.com.premates.domain.model.Zona
+ 
+ /** Avisos locales de la zona. Si el usuario no dio permiso de notificaciones, no muestra nada. */
+@@ -12,4 +13,7 @@ interface NotificacionesRepository {
+ 
+     /** @param aparecia si la visita llegó a publicarse; si no, no le dice "ya no aparecés". */
+     fun notificarSalida(zona: Zona, aparecia: Boolean)
++
++    /** HU-13: llegó otro jugador a la zona donde está el usuario. */
++    fun notificarLlegadaDeOtro(llegada: LlegadaJugador)
+ }
+diff --git a/app/src/main/java/ar/com/premates/domain/usecase/ObservarLlegadasAZonaUseCase.kt b/app/src/main/java/ar/com/premates/domain/usecase/ObservarLlegadasAZonaUseCase.kt
+new file mode 100644
+index 0000000..f679a58
+--- /dev/null
++++ b/app/src/main/java/ar/com/premates/domain/usecase/ObservarLlegadasAZonaUseCase.kt
+@@ -0,0 +1,67 @@
++package ar.com.premates.domain.usecase
++
++import ar.com.premates.domain.model.LlegadaJugador
++import ar.com.premates.domain.model.ReglasZona
++import ar.com.premates.domain.model.Zona
++import ar.com.premates.domain.repository.JugadoresZonaRepository
++import ar.com.premates.domain.repository.PresenciaRepository
++import ar.com.premates.domain.repository.SesionRepository
++import ar.com.premates.domain.repository.ZonasRepository
++import kotlinx.coroutines.ExperimentalCoroutinesApi
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.flow.*
++
++/**
++ * HU-13 sin servidor (plan Spark, sin Cloud Functions): mientras el usuario está en una
++ * zona, escucha `presencias` de esa zona y emite cada jugador visible que entra.
++ *
++ * - Solo escucha con la app viva (el proceso puede seguir un rato en segundo plano).
++ *   Con la app cerrada no llega nada: es la limitación aceptada frente a una push real.
++ * - La primera lista es la base: quienes ya estaban no se avisan (eso lo cuenta la HU-10).
++ * - Se avisa de nuevo si la misma persona sale y vuelve (cambia su `ultimaEntrada`).
++ * - Los invisibles no se avisan: las reglas no dejan leer su perfil y llega null.
++ */
++@OptIn(ExperimentalCoroutinesApi::class)
++class ObservarLlegadasAZonaUseCase(
++    private val presencia: PresenciaRepository,
++    private val zonas: ZonasRepository,
++    private val jugadores: JugadoresZonaRepository,
++    private val sesion: SesionRepository,
++    private val reloj: () -> Long = System::currentTimeMillis
++) {
++    operator fun invoke(): Flow<LlegadaJugador> = presencia.observarZonasDentro()
++        .distinctUntilChanged()
++        .flatMapLatest { ids ->
++            val dentro = ids.mapNotNull { zonas.buscar(it) }
++            if (dentro.isEmpty()) emptyFlow() else dentro.map { llegadas(it) }.merge()
++        }
++
++    private fun llegadas(zona: Zona): Flow<LlegadaJugador> = flow {
++        val yo = sesion.uidActual() ?: return@flow
++        var vistos: Map<String, Long?>? = null
++        jugadores.observarPresencias(zona.id).collect { resultado ->
++            val lista = resultado.getOrThrow().filter { it.uid != yo }
++            val anteriores = vistos
++            vistos = lista.associate { it.uid to it.ultimaEntrada }
++            if (anteriores == null) return@collect // base: no se avisa a los que ya estaban
++
++            val limite = reloj() - ReglasZona.VENCIMIENTO_PRESENCIA.inWholeMilliseconds
++            lista.filter { p ->
++                val entrada = p.ultimaEntrada ?: return@filter false
++                entrada >= limite && (p.uid !in anteriores || anteriores[p.uid] != entrada)
++            }.forEach { nueva ->
++                val perfil = jugadores.observarPerfil(nueva.uid).first().getOrNull() ?: return@forEach
++                emit(LlegadaJugador(zona, perfil.uid, perfil.riotId))
++            }
++        }
++    }.retryWhen { _, intento ->
++        // Sin red o con el listener caído: se reintenta y se toma una base nueva.
++        delay(REINTENTO_MS)
++        intento < MAX_REINTENTOS
++    }
++
++    private companion object {
++        const val REINTENTO_MS = 30_000L
++        const val MAX_REINTENTOS = 20L
++    }
++}
+diff --git a/app/src/test/java/ar/com/premates/domain/ObservarLlegadasAZonaUseCaseTest.kt b/app/src/test/java/ar/com/premates/domain/ObservarLlegadasAZonaUseCaseTest.kt
+new file mode 100644
+index 0000000..4ff0e0c
+--- /dev/null
++++ b/app/src/test/java/ar/com/premates/domain/ObservarLlegadasAZonaUseCaseTest.kt
+@@ -0,0 +1,66 @@
++package ar.com.premates.domain
++
++import ar.com.premates.domain.model.LlegadaJugador
++import ar.com.premates.domain.model.PresenciaEnZona
++import ar.com.premates.domain.usecase.ObservarLlegadasAZonaUseCase
++import kotlinx.coroutines.ExperimentalCoroutinesApi
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.test.runCurrent
++import kotlinx.coroutines.test.runTest
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++@OptIn(ExperimentalCoroutinesApi::class)
++class ObservarLlegadasAZonaUseCaseTest {
++    private val ahora = 10_000_000L
++    private val presencia = FakePresenciaRepository()
++    private val jugadores = FakeJugadoresZona()
++    private val sesion = FakeSesion(uid = "yo")
++    private val observar = ObservarLlegadasAZonaUseCase(presencia, FakeZonasRepository(), jugadores, sesion) { ahora }
++
++    private fun en(uid: String, entrada: Long = ahora) = PresenciaEnZona(uid, ahora, entrada)
++
++    @Test fun `avisa solo a los que llegan despues de mi, nunca por mi ni por invisibles`() = runTest {
++        jugadores.perfil("ana", "Ana#LAS")
++        jugadores.perfil("beto", "Beto#LAS")
++        jugadores.perfil("invisible", null)
++        jugadores.presencias.value = Result.success(listOf(en("ana")))
++        val avisos = mutableListOf<LlegadaJugador>()
++        backgroundScope.launch { observar().collect { avisos += it } }
++        presencia.marcarDentro(SEDE.id)
++        runCurrent()
++        assertTrue("ana ya estaba: no se avisa", avisos.isEmpty())
++
++        jugadores.presencias.value = Result.success(listOf(en("ana"), en("yo"), en("beto"), en("invisible")))
++        runCurrent()
++        assertEquals(listOf("beto"), avisos.map { it.uid })
++        assertEquals("Beto#LAS", avisos.single().riotId)
++    }
++
++    @Test fun `fuera de la zona no escucha`() = runTest {
++        jugadores.perfil("beto", "Beto#LAS")
++        val avisos = mutableListOf<LlegadaJugador>()
++        backgroundScope.launch { observar().collect { avisos += it } }
++        runCurrent()
++        jugadores.presencias.value = Result.success(listOf(en("beto")))
++        runCurrent()
++        assertTrue(avisos.isEmpty())
++        assertEquals(0, jugadores.listenersPresencia)
++    }
++
++    @Test fun `vuelve a avisar si la misma persona sale y entra de nuevo`() = runTest {
++        jugadores.perfil("beto", "Beto#LAS")
++        val avisos = mutableListOf<LlegadaJugador>()
++        backgroundScope.launch { observar().collect { avisos += it } }
++        presencia.marcarDentro(SEDE.id)
++        runCurrent()
++        jugadores.presencias.value = Result.success(listOf(en("beto", ahora - 60_000)))
++        runCurrent()
++        jugadores.presencias.value = Result.success(emptyList())
++        runCurrent()
++        jugadores.presencias.value = Result.success(listOf(en("beto", ahora)))
++        runCurrent()
++        assertEquals(2, avisos.size)
++    }
++}
+diff --git a/app/src/test/java/ar/com/premates/domain/ZonaFakes.kt b/app/src/test/java/ar/com/premates/domain/ZonaFakes.kt
+index fc7b6f6..6c3e335 100644
+--- a/app/src/test/java/ar/com/premates/domain/ZonaFakes.kt
++++ b/app/src/test/java/ar/com/premates/domain/ZonaFakes.kt
+@@ -1,6 +1,7 @@
+ package ar.com.premates.domain
+ 
+ import ar.com.premates.domain.model.EscrituraPresencia
++import ar.com.premates.domain.model.LlegadaJugador
+ import ar.com.premates.domain.model.Zona
+ import ar.com.premates.domain.repository.MonitoreoZonasRepository
+ import ar.com.premates.domain.repository.NotificacionesRepository
+@@ -60,6 +61,9 @@ class FakeNotificacionesRepository : NotificacionesRepository {
+     override fun notificarSalida(zona: Zona, aparecia: Boolean) {
+         avisos += if (aparecia) "salida:${zona.id}" else "salida-invisible:${zona.id}"
+     }
++    override fun notificarLlegadaDeOtro(llegada: LlegadaJugador) {
++        avisos += "llegada-otro:${llegada.zona.id}:${llegada.uid}"
++    }
+ }
+ 
+ // ── HU-09 ──────────────────────────────────────────────────────────────
+-- 
+2.43.0
+

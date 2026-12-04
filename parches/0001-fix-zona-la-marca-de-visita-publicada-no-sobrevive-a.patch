@@ -1,0 +1,65 @@
+From 71b0df3f2851725d79d574a25033f88aae6ab722 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 10 Nov 2026 16:05:47 +0000
+Subject: [PATCH] =?UTF-8?q?fix(zona):=20la=20marca=20de=20visita=20publica?=
+ =?UTF-8?q?da=20no=20sobrevive=20al=20cerrar=20sesi=C3=B3n?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Si la salida no se confirmaba (sin red), la marca quedaba y la próxima
+salida, quizás de otro usuario, escribía de más.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QnWGtk4WsdXDmGGPMTihbG
+---
+ .../ar/com/premates/domain/usecase/SalirDeZonaUseCase.kt     | 5 ++++-
+ .../java/ar/com/premates/domain/SalirDeZonaUseCaseTest.kt    | 3 +++
+ 2 files changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/app/src/main/java/ar/com/premates/domain/usecase/SalirDeZonaUseCase.kt b/app/src/main/java/ar/com/premates/domain/usecase/SalirDeZonaUseCase.kt
+index 15b8c7d..4ab22de 100644
+--- a/app/src/main/java/ar/com/premates/domain/usecase/SalirDeZonaUseCase.kt
++++ b/app/src/main/java/ar/com/premates/domain/usecase/SalirDeZonaUseCase.kt
+@@ -39,6 +39,10 @@ class SalirDeZonaUseCase(
+ 
+         val publicadas = dentro.filter { presencia.estaPublicada(it.id) }
+         if (publicadas.isEmpty()) return Result.success(Unit)
++        // La marca se borra pase lo que pase. Si la salida no se confirma, Firestore la
++        // envía después (si sigue la misma sesión) o la presencia vence sola; dejarla
++        // marcada haría que la próxima salida, quizás de otro usuario, escriba de más.
++        publicadas.forEach { presencia.quitarPublicada(it.id) }
+ 
+         val uid = try {
+             sesion.uidActual()
+@@ -52,7 +56,6 @@ class SalirDeZonaUseCase(
+         return withTimeoutOrNull(ReglasZona.ESPERA_SALIDA) {
+             publicadas.forEach { zona ->
+                 remota.escribir(uid, EscrituraPresencia.Salida(zona.id, momento))
+-                    .onSuccess { presencia.quitarPublicada(zona.id) }
+                     .onFailure { return@withTimeoutOrNull Result.failure(it) }
+             }
+             Result.success(Unit)
+diff --git a/app/src/test/java/ar/com/premates/domain/SalirDeZonaUseCaseTest.kt b/app/src/test/java/ar/com/premates/domain/SalirDeZonaUseCaseTest.kt
+index 2b2357f..23e8d19 100644
+--- a/app/src/test/java/ar/com/premates/domain/SalirDeZonaUseCaseTest.kt
++++ b/app/src/test/java/ar/com/premates/domain/SalirDeZonaUseCaseTest.kt
+@@ -68,6 +68,7 @@ class SalirDeZonaUseCaseTest {
+         sesion.uid = null
+         assertTrue(salir().isSuccess)
+         assertFalse(presencia.estaDentro(SEDE.id))
++        assertFalse(presencia.estaPublicada(SEDE.id))
+         assertTrue(remota.escritas.isEmpty())
+     }
+ 
+@@ -81,5 +82,7 @@ class SalirDeZonaUseCaseTest {
+ 
+         assertTrue(resultado.exceptionOrNull() is SalidaSinConfirmarException)
+         assertFalse(presencia.estaDentro(SEDE.id))
++        // Al cerrar sesión, la marca no puede quedar para el próximo usuario.
++        assertFalse(presencia.estaPublicada(SEDE.id))
+     }
+ }
+-- 
+2.43.0
+

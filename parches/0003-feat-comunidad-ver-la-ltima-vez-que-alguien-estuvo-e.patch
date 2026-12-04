@@ -1,0 +1,226 @@
+From 4ff4b2079f1d7427f283fc7df32e0703ff3c03e6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 20:35:39 +0000
+Subject: [PATCH] =?UTF-8?q?feat(comunidad):=20ver=20la=20=C3=BAltima=20vez?=
+ =?UTF-8?q?=20que=20alguien=20estuvo=20en=20la=20universidad=20(HU-17)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+El perfil de comunidad lee presencias/{uid} y muestra "En la universidad
+ahora" o "Visto por última vez hace X". Si la presencia quedó adentro
+pero venció (celular apagado), usa la última actividad.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QnWGtkvMkg1wpQEt216sN5
+---
+ .../JugadoresZonaRepositoryFirestoreImpl.kt   | 23 ++++++++++++++++
+ .../premates/domain/model/JugadorEnZona.kt    |  6 +++++
+ .../repository/JugadoresZonaRepository.kt     |  3 +++
+ .../ui/perfil/PerfilComunidadScreen.kt        | 26 +++++++++++++++++++
+ .../perfil/PerfilComunidadViewModel.kt        |  7 +++++
+ .../com/premates/domain/FakeJugadoresZona.kt  |  4 +++
+ .../presentation/TextoUltimaVisitaTest.kt     | 19 ++++++++++++++
+ 7 files changed, 88 insertions(+)
+ create mode 100644 app/src/test/java/ar/com/premates/presentation/TextoUltimaVisitaTest.kt
+
+diff --git a/app/src/main/java/ar/com/premates/data/repository/JugadoresZonaRepositoryFirestoreImpl.kt b/app/src/main/java/ar/com/premates/data/repository/JugadoresZonaRepositoryFirestoreImpl.kt
+index 7859264..c2ae6c7 100644
+--- a/app/src/main/java/ar/com/premates/data/repository/JugadoresZonaRepositoryFirestoreImpl.kt
++++ b/app/src/main/java/ar/com/premates/data/repository/JugadoresZonaRepositoryFirestoreImpl.kt
+@@ -5,6 +5,7 @@ import ar.com.premates.data.remote.FirestoreContrato.Usuarios
+ import ar.com.premates.domain.model.PerfilJugadorZona
+ import ar.com.premates.domain.model.PresenciaEnZona
+ import ar.com.premates.domain.model.ReglasZona
++import ar.com.premates.domain.model.UltimaVisita
+ import ar.com.premates.domain.model.ValidacionPerfil
+ import ar.com.premates.domain.repository.JugadoresZonaRepository
+ import com.google.firebase.Timestamp
+@@ -87,4 +88,26 @@ class JugadoresZonaRepositoryFirestoreImpl(
+             }
+         awaitClose { listener.remove() }
+     }
++
++    override fun observarUltimaVisita(uid: String) = callbackFlow<Result<UltimaVisita?>> {
++        val listener = firestore.collection(Presencias.COLECCION).document(uid)
++            .addSnapshotListener { snapshot, error ->
++                when {
++                    error != null -> trySend(Result.failure(error))
++                    snapshot == null || !snapshot.exists() -> trySend(Result.success(null))
++                    else -> {
++                        val actividad = snapshot.getTimestamp(Presencias.ULTIMA_ACTIVIDAD)?.toDate()?.time
++                        val vigente = actividad != null &&
++                            reloj() - actividad < ReglasZona.VENCIMIENTO_PRESENCIA.inWholeMilliseconds
++                        val salida = snapshot.getTimestamp(Presencias.ULTIMA_SALIDA)?.toDate()?.time
++                        trySend(Result.success(UltimaVisita(
++                            dentroAhora = snapshot.getBoolean(Presencias.DENTRO) == true && vigente,
++                            // Si quedó "adentro" pero venció (celular apagado), la última señal es la actividad.
++                            ultimaSalida = if (snapshot.getBoolean(Presencias.DENTRO) == true) actividad else salida
++                        )))
++                    }
++                }
++            }
++        awaitClose { listener.remove() }
++    }
+ }
+diff --git a/app/src/main/java/ar/com/premates/domain/model/JugadorEnZona.kt b/app/src/main/java/ar/com/premates/domain/model/JugadorEnZona.kt
+index 78eaf00..0f94650 100644
+--- a/app/src/main/java/ar/com/premates/domain/model/JugadorEnZona.kt
++++ b/app/src/main/java/ar/com/premates/domain/model/JugadorEnZona.kt
+@@ -32,3 +32,9 @@ fun linkInstagram(cargado: String?): String? {
+ }
+ 
+ data class JugadorEnZona(val perfil: PerfilJugadorZona, val ultimaEntrada: Long?)
++
++/**
++ * Última visita de un jugador a la zona (HU-17), leída de `presencias/{uid}`.
++ * [dentroAhora] es true solo si está adentro y su actividad no venció.
++ */
++data class UltimaVisita(val dentroAhora: Boolean, val ultimaSalida: Long?)
+diff --git a/app/src/main/java/ar/com/premates/domain/repository/JugadoresZonaRepository.kt b/app/src/main/java/ar/com/premates/domain/repository/JugadoresZonaRepository.kt
+index 40b504d..c64ca2d 100644
+--- a/app/src/main/java/ar/com/premates/domain/repository/JugadoresZonaRepository.kt
++++ b/app/src/main/java/ar/com/premates/domain/repository/JugadoresZonaRepository.kt
+@@ -2,10 +2,13 @@ package ar.com.premates.domain.repository
+ 
+ import ar.com.premates.domain.model.PerfilJugadorZona
+ import ar.com.premates.domain.model.PresenciaEnZona
++import ar.com.premates.domain.model.UltimaVisita
+ import kotlinx.coroutines.flow.Flow
+ 
+ interface JugadoresZonaRepository {
+     fun observarPresencias(zonaId: String): Flow<Result<List<PresenciaEnZona>>>
+     /** null si no existe, no completó su Riot ID o ya no es visible. */
+     fun observarPerfil(uid: String): Flow<Result<PerfilJugadorZona?>>
++    /** null si nunca registró presencia (HU-17). */
++    fun observarUltimaVisita(uid: String): Flow<Result<UltimaVisita?>>
+ }
+diff --git a/app/src/main/java/ar/com/premates/presentation/ui/perfil/PerfilComunidadScreen.kt b/app/src/main/java/ar/com/premates/presentation/ui/perfil/PerfilComunidadScreen.kt
+index 9a51766..8d4f0ac 100644
+--- a/app/src/main/java/ar/com/premates/presentation/ui/perfil/PerfilComunidadScreen.kt
++++ b/app/src/main/java/ar/com/premates/presentation/ui/perfil/PerfilComunidadScreen.kt
+@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalUriHandler
+ import androidx.compose.ui.unit.dp
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import ar.com.premates.domain.model.PerfilJugadorZona
++import ar.com.premates.domain.model.UltimaVisita
+ import ar.com.premates.domain.model.linkInstagram
+ import ar.com.premates.presentation.ui.components.*
+ import ar.com.premates.presentation.viewmodel.perfil.PerfilComunidadUiState
+@@ -36,6 +37,7 @@ fun PerfilComunidadScreen(
+     viewModel: PerfilComunidadViewModel = koinViewModel(parameters = { parametersOf(uid) })
+ ) {
+     val estado by viewModel.estado.collectAsStateWithLifecycle()
++    val ultimaVisita by viewModel.ultimaVisita.collectAsStateWithLifecycle()
+     PrematesScaffold(
+         currentRoute = ar.com.premates.presentation.navigation.PrematesRoute.PerfilComunidad.route,
+         onNavigate = onNavigate,
+@@ -58,6 +60,13 @@ fun PerfilComunidadScreen(
+                 is PerfilComunidadUiState.Listo -> {
+                     ChampAvatar(actual.perfil.riotId.take(2).uppercase(), size = ChampSize.S64, imageUrl = actual.perfil.fotoUrl)
+                     Text(actual.perfil.riotId, style = MaterialTheme.typography.headlineSmall)
++                    ultimaVisita?.let { visita ->
++                        Text(
++                            textoUltimaVisita(visita, System.currentTimeMillis()),
++                            style = MaterialTheme.typography.bodyMedium,
++                            color = MaterialTheme.colorScheme.onSurfaceVariant
++                        )
++                    }
+                     if ('#' in actual.perfil.riotId) {
+                         PrematesButton("Ver estadísticas", { onVerEstadisticas(actual.perfil.riotId) })
+                     }
+@@ -117,3 +126,20 @@ private fun copiarAlPortapapeles(context: Context, etiqueta: String, texto: Stri
+         Toast.makeText(context, "$etiqueta copiado", Toast.LENGTH_SHORT).show()
+     }
+ }
++
++/** HU-17: "En la universidad ahora" o "Visto por última vez hace X". */
++internal fun textoUltimaVisita(visita: UltimaVisita, ahora: Long): String {
++    if (visita.dentroAhora) return "En la universidad ahora"
++    val salida = visita.ultimaSalida ?: return "Todavía no pasó por la universidad"
++    val minutos = (ahora - salida).coerceAtLeast(0) / 60_000
++    val hace = when {
++        minutos == 0L -> "recién"
++        minutos == 1L -> "hace 1 minuto"
++        minutos < 60 -> "hace $minutos minutos"
++        minutos < 120 -> "hace 1 hora"
++        minutos < 1_440 -> "hace ${minutos / 60} horas"
++        minutos < 2_880 -> "hace 1 día"
++        else -> "hace ${minutos / 1_440} días"
++    }
++    return "Visto por última vez $hace"
++}
+diff --git a/app/src/main/java/ar/com/premates/presentation/viewmodel/perfil/PerfilComunidadViewModel.kt b/app/src/main/java/ar/com/premates/presentation/viewmodel/perfil/PerfilComunidadViewModel.kt
+index 5401114..206e68b 100644
+--- a/app/src/main/java/ar/com/premates/presentation/viewmodel/perfil/PerfilComunidadViewModel.kt
++++ b/app/src/main/java/ar/com/premates/presentation/viewmodel/perfil/PerfilComunidadViewModel.kt
+@@ -3,6 +3,7 @@ package ar.com.premates.presentation.viewmodel.perfil
+ import androidx.lifecycle.ViewModel
+ import androidx.lifecycle.viewModelScope
+ import ar.com.premates.domain.model.PerfilJugadorZona
++import ar.com.premates.domain.model.UltimaVisita
+ import ar.com.premates.domain.repository.JugadoresZonaRepository
+ import kotlinx.coroutines.ExperimentalCoroutinesApi
+ import kotlinx.coroutines.flow.*
+@@ -26,5 +27,11 @@ class PerfilComunidadViewModel(uid: String, repository: JugadoresZonaRepository)
+         }.onStart { emit(PerfilComunidadUiState.Cargando) }
+     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(0, 0), PerfilComunidadUiState.Cargando)
+ 
++    /** HU-17: si no se puede leer la presencia, el perfil se muestra igual sin este dato. */
++    val ultimaVisita: StateFlow<UltimaVisita?> = repository.observarUltimaVisita(uid)
++        .map { it.getOrNull() }
++        .catch { emit(null) }
++        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(0, 0), null)
++
+     fun reintentar() { reintentos.update { it + 1 } }
+ }
+diff --git a/app/src/test/java/ar/com/premates/domain/FakeJugadoresZona.kt b/app/src/test/java/ar/com/premates/domain/FakeJugadoresZona.kt
+index f61e4ed..1d437a5 100644
+--- a/app/src/test/java/ar/com/premates/domain/FakeJugadoresZona.kt
++++ b/app/src/test/java/ar/com/premates/domain/FakeJugadoresZona.kt
+@@ -2,6 +2,7 @@ package ar.com.premates.domain
+ 
+ import ar.com.premates.domain.model.PerfilJugadorZona
+ import ar.com.premates.domain.model.PresenciaEnZona
++import ar.com.premates.domain.model.UltimaVisita
+ import ar.com.premates.domain.repository.JugadoresZonaRepository
+ import kotlinx.coroutines.flow.*
+ 
+@@ -17,6 +18,9 @@ class FakeJugadoresZona : JugadoresZonaRepository {
+     override fun observarPerfil(uid: String) = perfiles.getOrPut(uid) { MutableStateFlow(Result.success(null)) }
+         .onStart { listenersPerfil++ }
+         .onCompletion { listenersPerfil-- }
++    val visitas = mutableMapOf<String, MutableStateFlow<Result<UltimaVisita?>>>()
++    override fun observarUltimaVisita(uid: String) =
++        visitas.getOrPut(uid) { MutableStateFlow(Result.success(null)) }
+     fun perfil(uid: String, riotId: String?) {
+         perfiles.getOrPut(uid) { MutableStateFlow(Result.success(null)) }.value =
+             Result.success(riotId?.let { PerfilJugadorZona(uid, it, "foto-$uid") })
+diff --git a/app/src/test/java/ar/com/premates/presentation/TextoUltimaVisitaTest.kt b/app/src/test/java/ar/com/premates/presentation/TextoUltimaVisitaTest.kt
+new file mode 100644
+index 0000000..0118c6c
+--- /dev/null
++++ b/app/src/test/java/ar/com/premates/presentation/TextoUltimaVisitaTest.kt
+@@ -0,0 +1,19 @@
++package ar.com.premates.presentation
++
++import ar.com.premates.domain.model.UltimaVisita
++import ar.com.premates.presentation.ui.perfil.textoUltimaVisita
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++class TextoUltimaVisitaTest {
++    @Test fun `adentro o sin visitas`() {
++        assertEquals("En la universidad ahora", textoUltimaVisita(UltimaVisita(true, null), 0))
++        assertEquals("Todavía no pasó por la universidad", textoUltimaVisita(UltimaVisita(false, null), 0))
++    }
++    @Test fun `tiempo desde la última salida`() {
++        assertEquals("Visto por última vez recién", textoUltimaVisita(UltimaVisita(false, 0), 30_000))
++        assertEquals("Visto por última vez hace 5 minutos", textoUltimaVisita(UltimaVisita(false, 0), 300_000))
++        assertEquals("Visto por última vez hace 2 horas", textoUltimaVisita(UltimaVisita(false, 0), 7_200_000))
++        assertEquals("Visto por última vez hace 3 días", textoUltimaVisita(UltimaVisita(false, 0), 3 * 86_400_000L))
++    }
++}
+-- 
+2.43.0
+

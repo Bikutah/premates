@@ -1,0 +1,208 @@
+From 57be83f8f5610baac0efb4e547abf95ad47df470 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 20:34:56 +0000
+Subject: [PATCH] feat(comunidad): mostrar Discord e Instagram en el perfil de
+ comunidad (HU-12)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+El perfil de comunidad ahora lee discord e instagram de usuarios/{uid}.
+Discord se copia al portapapeles; Instagram abre el perfil si el usuario
+cargado es válido y, si no, también se copia.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QnWGtkvMkg1wpQEt216sN5
+---
+ .../JugadoresZonaRepositoryFirestoreImpl.kt   |  8 ++-
+ .../premates/domain/model/JugadorEnZona.kt    | 30 ++++++++-
+ .../ui/perfil/PerfilComunidadScreen.kt        | 62 ++++++++++++++++++-
+ .../com/premates/domain/LinkInstagramTest.kt  | 21 +++++++
+ 4 files changed, 117 insertions(+), 4 deletions(-)
+ create mode 100644 app/src/test/java/ar/com/premates/domain/LinkInstagramTest.kt
+
+diff --git a/app/src/main/java/ar/com/premates/data/repository/JugadoresZonaRepositoryFirestoreImpl.kt b/app/src/main/java/ar/com/premates/data/repository/JugadoresZonaRepositoryFirestoreImpl.kt
+index 7be0227..7859264 100644
+--- a/app/src/main/java/ar/com/premates/data/repository/JugadoresZonaRepositoryFirestoreImpl.kt
++++ b/app/src/main/java/ar/com/premates/data/repository/JugadoresZonaRepositoryFirestoreImpl.kt
+@@ -73,7 +73,13 @@ class JugadoresZonaRepositoryFirestoreImpl(
+                         val perfil = if (snapshot.exists() && snapshot.getBoolean(Usuarios.VISIBLE) == true &&
+                             ValidacionPerfil.errorRiotId(riotId) == null
+                         ) {
+-                            PerfilJugadorZona(uid, riotId, snapshot.getString(Usuarios.FOTO_URL))
++                            PerfilJugadorZona(
++                                uid = uid,
++                                riotId = riotId,
++                                fotoUrl = snapshot.getString(Usuarios.FOTO_URL),
++                                discord = snapshot.getString(Usuarios.DISCORD)?.trim()?.ifBlank { null },
++                                instagram = snapshot.getString(Usuarios.INSTAGRAM)?.trim()?.ifBlank { null }
++                            )
+                         } else null
+                         trySend(Result.success(perfil))
+                     }
+diff --git a/app/src/main/java/ar/com/premates/domain/model/JugadorEnZona.kt b/app/src/main/java/ar/com/premates/domain/model/JugadorEnZona.kt
+index 55b4542..78eaf00 100644
+--- a/app/src/main/java/ar/com/premates/domain/model/JugadorEnZona.kt
++++ b/app/src/main/java/ar/com/premates/domain/model/JugadorEnZona.kt
+@@ -2,7 +2,33 @@ package ar.com.premates.domain.model
+ 
+ data class PresenciaEnZona(val uid: String, val ultimaActividad: Long, val ultimaEntrada: Long?)
+ 
+-/** Datos públicos para la lista: nunca se incluye el nombre real. */
+-data class PerfilJugadorZona(val uid: String, val riotId: String, val fotoUrl: String?)
++/**
++ * Datos públicos para la lista y el perfil de comunidad: nunca se incluye el nombre real.
++ * Discord e Instagram son opcionales y no se validan (HU-05); se muestran tal cual (HU-12).
++ */
++data class PerfilJugadorZona(
++    val uid: String,
++    val riotId: String,
++    val fotoUrl: String?,
++    val discord: String? = null,
++    val instagram: String? = null
++) {
++    val tieneContacto: Boolean get() = !discord.isNullOrBlank() || !instagram.isNullOrBlank()
++}
++
++/**
++ * Link al perfil de Instagram a partir de lo que cargó el usuario, que puede venir
++ * como "usuario", "@usuario" o un link completo. Devuelve null si no hay un usuario usable.
++ */
++fun linkInstagram(cargado: String?): String? {
++    val usuario = cargado?.trim()
++        ?.substringAfter("instagram.com/")
++        ?.removePrefix("@")
++        ?.substringBefore('/')
++        ?.substringBefore('?')
++        ?.takeIf { it.matches(Regex("[A-Za-z0-9._]{1,30}")) }
++        ?: return null
++    return "https://www.instagram.com/$usuario/"
++}
+ 
+ data class JugadorEnZona(val perfil: PerfilJugadorZona, val ultimaEntrada: Long?)
+diff --git a/app/src/main/java/ar/com/premates/presentation/ui/perfil/PerfilComunidadScreen.kt b/app/src/main/java/ar/com/premates/presentation/ui/perfil/PerfilComunidadScreen.kt
+index 1a925f4..9a51766 100644
+--- a/app/src/main/java/ar/com/premates/presentation/ui/perfil/PerfilComunidadScreen.kt
++++ b/app/src/main/java/ar/com/premates/presentation/ui/perfil/PerfilComunidadScreen.kt
+@@ -1,5 +1,10 @@
+ package ar.com.premates.presentation.ui.perfil
+ 
++import android.content.ClipData
++import android.content.ClipboardManager
++import android.content.Context
++import android.os.Build
++import android.widget.Toast
+ import androidx.compose.foundation.layout.*
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Text
+@@ -7,15 +12,19 @@ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.getValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.platform.LocalUriHandler
+ import androidx.compose.ui.unit.dp
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
++import ar.com.premates.domain.model.PerfilJugadorZona
++import ar.com.premates.domain.model.linkInstagram
+ import ar.com.premates.presentation.ui.components.*
+ import ar.com.premates.presentation.viewmodel.perfil.PerfilComunidadUiState
+ import ar.com.premates.presentation.viewmodel.perfil.PerfilComunidadViewModel
+ import org.koin.androidx.compose.koinViewModel
+ import org.koin.core.parameter.parametersOf
+ 
+-/** Destino por UID de la HU-11; la ampliación del perfil corresponde a la HU-12. */
++/** Perfil de comunidad (HU-11 y HU-12): Riot ID, contacto y acceso a las estadísticas. */
+ @Composable
+ fun PerfilComunidadScreen(
+     uid: String,
+@@ -52,8 +61,59 @@ fun PerfilComunidadScreen(
+                     if ('#' in actual.perfil.riotId) {
+                         PrematesButton("Ver estadísticas", { onVerEstadisticas(actual.perfil.riotId) })
+                     }
++                    ContactoJugador(actual.perfil)
+                 }
+             }
+         }
+     }
+ }
++
++/** HU-12: Discord se copia (no tiene link público por usuario); Instagram abre el perfil. */
++@Composable
++private fun ContactoJugador(perfil: PerfilJugadorZona) {
++    val context = LocalContext.current
++    val uriHandler = LocalUriHandler.current
++    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
++        SectionHeader("Contacto")
++        if (!perfil.tieneContacto) {
++            Text(
++                "Este jugador no cargó datos de contacto.",
++                style = MaterialTheme.typography.bodyMedium,
++                color = MaterialTheme.colorScheme.onSurfaceVariant
++            )
++            return@Column
++        }
++        perfil.discord?.let { discord ->
++            PrematesListItem(
++                headlineContent = { Text(discord) },
++                supportingContent = { Text("Discord") },
++                trailingContent = {
++                    PrematesButton("Copiar", { copiarAlPortapapeles(context, "Discord", discord) }, variant = ButtonVariant.Text)
++                }
++            )
++        }
++        perfil.instagram?.let { instagram ->
++            val link = linkInstagram(instagram)
++            PrematesListItem(
++                headlineContent = { Text(instagram) },
++                supportingContent = { Text("Instagram") },
++                trailingContent = {
++                    if (link != null) {
++                        PrematesButton("Abrir", { runCatching { uriHandler.openUri(link) } }, variant = ButtonVariant.Text)
++                    } else {
++                        PrematesButton("Copiar", { copiarAlPortapapeles(context, "Instagram", instagram) }, variant = ButtonVariant.Text)
++                    }
++                }
++            )
++        }
++    }
++}
++
++private fun copiarAlPortapapeles(context: Context, etiqueta: String, texto: String) {
++    context.getSystemService(ClipboardManager::class.java)
++        ?.setPrimaryClip(ClipData.newPlainText(etiqueta, texto))
++    // Desde Android 13 el sistema ya muestra su propio aviso al copiar.
++    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
++        Toast.makeText(context, "$etiqueta copiado", Toast.LENGTH_SHORT).show()
++    }
++}
+diff --git a/app/src/test/java/ar/com/premates/domain/LinkInstagramTest.kt b/app/src/test/java/ar/com/premates/domain/LinkInstagramTest.kt
+new file mode 100644
+index 0000000..babf72e
+--- /dev/null
++++ b/app/src/test/java/ar/com/premates/domain/LinkInstagramTest.kt
+@@ -0,0 +1,21 @@
++package ar.com.premates.domain
++
++import ar.com.premates.domain.model.linkInstagram
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Test
++
++class LinkInstagramTest {
++    @Test fun `acepta usuario, arroba o link completo`() {
++        val esperado = "https://www.instagram.com/premates.ar/"
++        assertEquals(esperado, linkInstagram("premates.ar"))
++        assertEquals(esperado, linkInstagram(" @premates.ar "))
++        assertEquals(esperado, linkInstagram("https://www.instagram.com/premates.ar/?hl=es"))
++    }
++
++    @Test fun `sin usuario usable no arma link`() {
++        assertNull(linkInstagram(null))
++        assertNull(linkInstagram(""))
++        assertNull(linkInstagram("mi usuario"))
++    }
++}
+-- 
+2.43.0
+

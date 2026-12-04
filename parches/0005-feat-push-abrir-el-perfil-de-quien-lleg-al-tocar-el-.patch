@@ -1,0 +1,93 @@
+From 63b5d123b65735b916608f18d14b9216ec47087a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 20:38:03 +0000
+Subject: [PATCH] =?UTF-8?q?feat(push):=20abrir=20el=20perfil=20de=20quien?=
+ =?UTF-8?q?=20lleg=C3=B3=20al=20tocar=20el=20aviso=20(HU-14)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+MainActivity lee el uid que trae el aviso de llegada (onCreate y
+onNewIntent) y, con la sesión iniciada y pasado el Splash, navega al
+perfil de comunidad.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QnWGtkvMkg1wpQEt216sN5
+---
+ .../main/java/ar/com/premates/MainActivity.kt | 27 +++++++++++++++++++
+ 1 file changed, 27 insertions(+)
+
+diff --git a/app/src/main/java/ar/com/premates/MainActivity.kt b/app/src/main/java/ar/com/premates/MainActivity.kt
+index c44f9f7..35da0fb 100644
+--- a/app/src/main/java/ar/com/premates/MainActivity.kt
++++ b/app/src/main/java/ar/com/premates/MainActivity.kt
+@@ -1,11 +1,13 @@
+ package ar.com.premates
+ 
++import android.content.Intent
+ import android.os.Bundle
+ import androidx.activity.ComponentActivity
+ import androidx.activity.compose.setContent
+ import androidx.compose.animation.core.tween
+ import androidx.compose.animation.fadeIn
+ import androidx.compose.animation.fadeOut
++import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.key
+ import androidx.compose.runtime.CompositionLocalProvider
+@@ -36,6 +38,8 @@ import ar.com.premates.presentation.ui.perfil.EditarPerfilScreen
+ import ar.com.premates.presentation.ui.settings.SettingsScreen
+ import ar.com.premates.presentation.ui.splash.SplashScreen
+ import ar.com.premates.presentation.ui.theme.PrematesTheme
++import ar.com.premates.data.repository.NotificacionesRepositoryImpl
++import kotlinx.coroutines.flow.MutableStateFlow
+ import org.koin.android.ext.android.inject
+ 
+ class MainActivity : ComponentActivity() {
+@@ -44,6 +48,18 @@ class MainActivity : ComponentActivity() {
+     private val marcarFlujoPermisosMostrado: MarcarFlujoPermisosMostradoUseCase by inject()
+     private val refrescarEstadoPermisos: RefrescarEstadoPermisosUseCase by inject()
+ 
++    /** HU-14: uid del perfil a abrir al tocar un aviso de llegada. Espera al login si hace falta. */
++    private val perfilPendiente = MutableStateFlow<String?>(null)
++
++    override fun onNewIntent(intent: Intent) {
++        super.onNewIntent(intent)
++        leerPerfilDelAviso(intent)
++    }
++
++    private fun leerPerfilDelAviso(intent: Intent?) {
++        intent?.getStringExtra(NotificacionesRepositoryImpl.EXTRA_PERFIL_UID)?.let { perfilPendiente.value = it }
++    }
++
+     override fun onResume() {
+         super.onResume()
+         // El usuario puede cambiar los permisos desde Ajustes en cualquier momento.
+@@ -52,6 +68,8 @@ class MainActivity : ComponentActivity() {
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
++        // Al rotar se recrea con el mismo intent: no hay que volver a abrir el perfil.
++        if (savedInstanceState == null) leerPerfilDelAviso(intent)
+         setContent {
+             var darkTheme    by remember { mutableStateOf(true) }
+             val sesionViewModel: SesionViewModel = koinViewModel()
+@@ -295,6 +313,15 @@ class MainActivity : ComponentActivity() {
+                         )
+                     }
+                 }
++
++                // HU-14: con la sesión iniciada y pasado el Splash, abre el perfil del aviso.
++                val perfilDelAviso by perfilPendiente.collectAsStateWithLifecycle()
++                LaunchedEffect(perfilDelAviso, currentRoute) {
++                    val uid = perfilDelAviso ?: return@LaunchedEffect
++                    if (currentRoute == null || currentRoute == PrematesRoute.Splash.route) return@LaunchedEffect
++                    perfilPendiente.value = null
++                    navController.navigate(PrematesRoute.PerfilComunidad.createRoute(uid))
++                }
+                 }
+             }
+             }
+-- 
+2.43.0
+
