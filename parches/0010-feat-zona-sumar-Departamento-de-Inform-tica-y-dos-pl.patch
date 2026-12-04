@@ -1,0 +1,84 @@
+From a8e29bf96d3daddf8a30c8a6ec1a4bad897c568d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 21:27:48 +0000
+Subject: [PATCH] =?UTF-8?q?feat(zona):=20sumar=20Departamento=20de=20Infor?=
+ =?UTF-8?q?m=C3=A1tica=20y=20dos=20plazas=20de=20Trelew=20(HU-18)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Tres zonas nuevas de 100 m: Departamento de Informática, Plaza
+Independencia y Plaza Centenario. La sede Trelew queda primera para
+que el mapa siga centrándose ahí.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QnWGtkvMkg1wpQEt216sN5
+---
+ .../repository/ZonasRepositoryInMemoryImpl.kt | 30 +++++++++++++++++--
+ .../java/ar/com/premates/domain/model/Zona.kt |  2 +-
+ 2 files changed, 29 insertions(+), 3 deletions(-)
+
+diff --git a/app/src/main/java/ar/com/premates/data/repository/ZonasRepositoryInMemoryImpl.kt b/app/src/main/java/ar/com/premates/data/repository/ZonasRepositoryInMemoryImpl.kt
+index 3d352b4..555bfab 100644
+--- a/app/src/main/java/ar/com/premates/data/repository/ZonasRepositoryInMemoryImpl.kt
++++ b/app/src/main/java/ar/com/premates/data/repository/ZonasRepositoryInMemoryImpl.kt
+@@ -4,8 +4,9 @@ import ar.com.premates.domain.model.Zona
+ import ar.com.premates.domain.repository.ZonasRepository
+ 
+ /**
+- * Zonas fijas del MVP. Cuando haya más lugares (HU-18) se suma un
+- * `ZonasRepositoryRemoteImpl` con Firestore y se cambia el binding en Koin.
++ * Zonas fijas en la app (HU-08 y HU-18). Si algún día hay que sumarlas sin publicar
++ * una versión nueva, se agrega un `ZonasRepositoryRemoteImpl` con Firestore y se
++ * cambia el binding en Koin.
+  */
+ class ZonasRepositoryInMemoryImpl : ZonasRepository {
+ 
+@@ -17,6 +18,31 @@ class ZonasRepositoryInMemoryImpl : ZonasRepository {
+             longitud    = -65.3081017,
+             radioMetros = 100f,
+             categoria   = "Universidad"
++        ),
++        // HU-18: más lugares. Android admite hasta 100 geofences por app.
++        Zona(
++            id          = "informatica-trelew",
++            nombre      = "Departamento de Informática",
++            latitud     = -43.25733379857225,
++            longitud    = -65.30774062929518,
++            radioMetros = 100f,
++            categoria   = "Universidad"
++        ),
++        Zona(
++            id          = "plaza-independencia",
++            nombre      = "Plaza Independencia",
++            latitud     = -43.24896033540664,
++            longitud    = -65.30491787187859,
++            radioMetros = 100f,
++            categoria   = "Plaza"
++        ),
++        Zona(
++            id          = "plaza-centenario",
++            nombre      = "Plaza Centenario",
++            latitud     = -43.25330966642572,
++            longitud    = -65.30980241954701,
++            radioMetros = 100f,
++            categoria   = "Plaza"
+         )
+     )
+ 
+diff --git a/app/src/main/java/ar/com/premates/domain/model/Zona.kt b/app/src/main/java/ar/com/premates/domain/model/Zona.kt
+index 148cdf9..c0b5faa 100644
+--- a/app/src/main/java/ar/com/premates/domain/model/Zona.kt
++++ b/app/src/main/java/ar/com/premates/domain/model/Zona.kt
+@@ -4,7 +4,7 @@ import kotlin.time.Duration
+ import kotlin.time.Duration.Companion.minutes
+ import kotlin.time.Duration.Companion.seconds
+ 
+-/** Lugar donde se junta la comunidad. En el MVP hay una sola: la sede Trelew. */
++/** Lugar donde se junta la comunidad: la sede, el Departamento de Informática y plazas (HU-18). */
+ data class Zona(
+     val id: String,
+     val nombre: String,
+-- 
+2.43.0
+
