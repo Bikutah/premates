@@ -1,0 +1,240 @@
+From 2d2bf5e7cc70ec39cce730c8753acf8dd1e4a178 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 5 Dec 2026 02:00:26 +0000
+Subject: [PATCH] chore(demo): quitar el modo demo y los jugadores de prueba de
+ la app
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Saca la sección "Modo demo" de Configuración (jugadores de prueba y Simular
+llegada), ModoDemoLocalDataSource, JugadoresZonaRepositoryDemoImpl y
+ModoDemoViewModel. La lista de la zona vuelve a leer solo Firestore. Para
+mostrar jugadores en la demo queda el script tools/datos-demo.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QnWGtkvMkg1wpQEt216sN5
+---
+ .../data/local/ModoDemoLocalDataSource.kt     | 61 -------------------
+ .../JugadoresZonaRepositoryDemoImpl.kt        | 41 -------------
+ .../java/ar/com/premates/di/ZonaModule.kt     |  8 +--
+ .../ui/settings/SettingsScreen.kt             | 35 -----------
+ .../viewmodel/settings/ModoDemoViewModel.kt   | 12 ----
+ 5 files changed, 1 insertion(+), 156 deletions(-)
+ delete mode 100644 app/src/main/java/ar/com/premates/data/local/ModoDemoLocalDataSource.kt
+ delete mode 100644 app/src/main/java/ar/com/premates/data/repository/JugadoresZonaRepositoryDemoImpl.kt
+ delete mode 100644 app/src/main/java/ar/com/premates/presentation/viewmodel/settings/ModoDemoViewModel.kt
+
+diff --git a/app/src/main/java/ar/com/premates/data/local/ModoDemoLocalDataSource.kt b/app/src/main/java/ar/com/premates/data/local/ModoDemoLocalDataSource.kt
+deleted file mode 100644
+index 73998fa..0000000
+--- a/app/src/main/java/ar/com/premates/data/local/ModoDemoLocalDataSource.kt
++++ /dev/null
+@@ -1,61 +0,0 @@
+-package ar.com.premates.data.local
+-
+-import ar.com.premates.domain.model.PerfilJugadorZona
+-import ar.com.premates.domain.model.PresenciaEnZona
+-import kotlinx.coroutines.flow.MutableStateFlow
+-import kotlinx.coroutines.flow.StateFlow
+-import kotlinx.coroutines.flow.asStateFlow
+-import kotlinx.coroutines.flow.update
+-
+-/**
+- * Modo demo (solo debug): jugadores de prueba que aparecen en cualquier zona sin tocar
+- * Firestore. Sirve para mostrar la lista (HU-11), el perfil (HU-12, HU-17) y el aviso de
+- * llegada (HU-13, HU-14) con un solo celular. Vive en memoria: se apaga al cerrar la app.
+- */
+-class ModoDemoLocalDataSource(private val reloj: () -> Long = System::currentTimeMillis) {
+-
+-    data class JugadorDemo(val perfil: PerfilJugadorZona, val ultimaEntrada: Long)
+-
+-    private val _activo = MutableStateFlow(false)
+-    val activo: StateFlow<Boolean> = _activo.asStateFlow()
+-
+-    private val _jugadores = MutableStateFlow<List<JugadorDemo>>(emptyList())
+-    val jugadores: StateFlow<List<JugadorDemo>> = _jugadores.asStateFlow()
+-
+-    private var siguiente = 0
+-
+-    fun activar(activo: Boolean) {
+-        _activo.value = activo
+-        siguiente = 0
+-        _jugadores.value = if (activo) BASE.map { nuevo(it, reloj() - 20 * 60_000L) } else emptyList()
+-    }
+-
+-    /** Suma un jugador "recién llegado": dispara el aviso de HU-13 si estás en la zona. */
+-    fun simularLlegada() {
+-        if (!_activo.value) return
+-        val nombre = LLEGADAS[siguiente % LLEGADAS.size]
+-        siguiente++
+-        _jugadores.update { it + nuevo(nombre, reloj()) }
+-    }
+-
+-    fun esDemo(uid: String) = uid.startsWith(PREFIJO)
+-
+-    fun perfil(uid: String): PerfilJugadorZona? = _jugadores.value.firstOrNull { it.perfil.uid == uid }?.perfil
+-
+-    /** `ultimaActividad` hacia adelante para que la lista no las venza durante la demo. */
+-    fun presencias(): List<PresenciaEnZona> = _jugadores.value.map {
+-        PresenciaEnZona(it.perfil.uid, reloj() + 24 * 3_600_000L, it.ultimaEntrada)
+-    }
+-
+-    private fun nuevo(riotId: String, entrada: Long): JugadorDemo {
+-        val uid = "$PREFIJO${riotId.substringBefore('#').lowercase()}-$entrada"
+-        val usuario = riotId.substringBefore('#').lowercase()
+-        return JugadorDemo(PerfilJugadorZona(uid, riotId, null, "$usuario#0001", usuario), entrada)
+-    }
+-
+-    private companion object {
+-        const val PREFIJO = "demo-"
+-        val BASE = listOf("JungleDiff#LAS", "SoyElSupp#LAS", "TopGapper#LAS")
+-        val LLEGADAS = listOf("MidOrFeed#LAS", "AdcDeTrelew#LAS", "FlashEnD#LAS")
+-    }
+-}
+diff --git a/app/src/main/java/ar/com/premates/data/repository/JugadoresZonaRepositoryDemoImpl.kt b/app/src/main/java/ar/com/premates/data/repository/JugadoresZonaRepositoryDemoImpl.kt
+deleted file mode 100644
+index 340c202..0000000
+--- a/app/src/main/java/ar/com/premates/data/repository/JugadoresZonaRepositoryDemoImpl.kt
++++ /dev/null
+@@ -1,41 +0,0 @@
+-package ar.com.premates.data.repository
+-
+-import ar.com.premates.data.local.ModoDemoLocalDataSource
+-import ar.com.premates.domain.model.PerfilJugadorZona
+-import ar.com.premates.domain.model.PresenciaEnZona
+-import ar.com.premates.domain.model.UltimaVisita
+-import ar.com.premates.domain.repository.JugadoresZonaRepository
+-import kotlinx.coroutines.ExperimentalCoroutinesApi
+-import kotlinx.coroutines.flow.Flow
+-import kotlinx.coroutines.flow.combine
+-import kotlinx.coroutines.flow.flatMapLatest
+-import kotlinx.coroutines.flow.flowOf
+-import kotlinx.coroutines.flow.map
+-
+-/**
+- * Decorador del repositorio real: con el modo demo apagado, pasa todo de largo.
+- * Encendido, suma los jugadores de prueba a la zona y responde sus perfiles.
+- */
+-@OptIn(ExperimentalCoroutinesApi::class)
+-class JugadoresZonaRepositoryDemoImpl(
+-    private val real: JugadoresZonaRepository,
+-    private val demo: ModoDemoLocalDataSource
+-) : JugadoresZonaRepository {
+-
+-    override fun observarPresencias(zonaId: String): Flow<Result<List<PresenciaEnZona>>> =
+-        demo.activo.flatMapLatest { activo ->
+-            if (!activo) real.observarPresencias(zonaId)
+-            else combine(real.observarPresencias(zonaId), demo.jugadores) { reales, _ ->
+-                // En la demo, si Firestore falla igual se ven los de prueba.
+-                Result.success(reales.getOrDefault(emptyList()) + demo.presencias())
+-            }
+-        }
+-
+-    override fun observarPerfil(uid: String): Flow<Result<PerfilJugadorZona?>> =
+-        if (demo.esDemo(uid)) demo.jugadores.map { Result.success(demo.perfil(uid)) }
+-        else real.observarPerfil(uid)
+-
+-    override fun observarUltimaVisita(uid: String): Flow<Result<UltimaVisita?>> =
+-        if (demo.esDemo(uid)) flowOf(Result.success(UltimaVisita(dentroAhora = true, ultimaSalida = null)))
+-        else real.observarUltimaVisita(uid)
+-}
+diff --git a/app/src/main/java/ar/com/premates/di/ZonaModule.kt b/app/src/main/java/ar/com/premates/di/ZonaModule.kt
+index 488b048..cd830a2 100644
+--- a/app/src/main/java/ar/com/premates/di/ZonaModule.kt
++++ b/app/src/main/java/ar/com/premates/di/ZonaModule.kt
+@@ -74,15 +74,9 @@ val zonaModule = module {
+     factory { ObservarUbicacionEnZonaUseCase(get(), get()) }
+     factory { ContarOtrosEnZonaUseCase(get(), get()) }
+     factory { ConsultarMiVisibilidadUseCase(get(), get()) }
+-    // Modo demo (solo se puede prender en debug, desde Configuración): envuelve al real.
+-    single { ar.com.premates.data.local.ModoDemoLocalDataSource() }
+     single<ar.com.premates.domain.repository.JugadoresZonaRepository> {
+-        ar.com.premates.data.repository.JugadoresZonaRepositoryDemoImpl(
+-            real = ar.com.premates.data.repository.JugadoresZonaRepositoryFirestoreImpl(get()),
+-            demo = get()
+-        )
++        ar.com.premates.data.repository.JugadoresZonaRepositoryFirestoreImpl(get())
+     }
+-    viewModel { ar.com.premates.presentation.viewmodel.settings.ModoDemoViewModel(get()) }
+     factory { ar.com.premates.domain.usecase.ObservarJugadoresEnZonaUseCase(get(), get()) }
+     // HU-13: avisos de llegada sin servidor, escuchando Firestore.
+     factory { ar.com.premates.domain.usecase.ObservarLlegadasAZonaUseCase(get(), get(), get(), get()) }
+diff --git a/app/src/main/java/ar/com/premates/presentation/ui/settings/SettingsScreen.kt b/app/src/main/java/ar/com/premates/presentation/ui/settings/SettingsScreen.kt
+index eb15f7b..d666490 100644
+--- a/app/src/main/java/ar/com/premates/presentation/ui/settings/SettingsScreen.kt
++++ b/app/src/main/java/ar/com/premates/presentation/ui/settings/SettingsScreen.kt
+@@ -28,8 +28,6 @@ import ar.com.premates.presentation.navigation.PrematesRoute
+ import ar.com.premates.presentation.ui.components.*
+ import ar.com.premates.presentation.ui.permisos.rememberSolicitudPermisos
+ import ar.com.premates.presentation.viewmodel.permisos.EstadoPermisosViewModel
+-import ar.com.premates.BuildConfig
+-import ar.com.premates.presentation.viewmodel.settings.ModoDemoViewModel
+ import org.koin.androidx.compose.koinViewModel
+ 
+ @Composable
+@@ -153,11 +151,6 @@ fun SettingsScreen(
+                 }
+             }
+ 
+-            // ── Modo demo (solo debug) ──────────────────────────────────────
+-            if (BuildConfig.DEBUG && estaLogueado) {
+-                item { ModoDemoSection() }
+-            }
+-
+             // ── Información ─────────────────────────────────────────────────
+             item {
+                 SettingSection(titulo = "Información") {
+@@ -446,31 +439,3 @@ private fun SettingValueRow(
+         )
+     }
+ }
+-
+-// ── Modo demo (solo debug) ───────────────────────────────────────────────────
+-
+-@Composable
+-private fun ModoDemoSection(viewModel: ModoDemoViewModel = koinViewModel()) {
+-    val activo by viewModel.activo.collectAsStateWithLifecycle()
+-    SettingSection(titulo = "Modo demo") {
+-        SettingSwitchRow(
+-            icon       = PrematesIcons.Nearby,
+-            titulo     = "Jugadores de prueba",
+-            subtitulo  = "Suma 3 jugadores ficticios a la zona. Solo en este celular, no toca Firestore.",
+-            checked    = activo,
+-            onCheckedChange = viewModel::cambiar
+-        )
+-        if (activo) {
+-            PremateDivider(modifier = Modifier.padding(start = 56.dp))
+-            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+-                Text(
+-                    "Simula que entra alguien. Si estás en la zona, te llega el aviso (HU-13).",
+-                    style = MaterialTheme.typography.bodySmall,
+-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+-                )
+-                Spacer(Modifier.height(8.dp))
+-                PrematesButton("Simular llegada", viewModel::simularLlegada, variant = ButtonVariant.Tonal)
+-            }
+-        }
+-    }
+-}
+diff --git a/app/src/main/java/ar/com/premates/presentation/viewmodel/settings/ModoDemoViewModel.kt b/app/src/main/java/ar/com/premates/presentation/viewmodel/settings/ModoDemoViewModel.kt
+deleted file mode 100644
+index 427b374..0000000
+--- a/app/src/main/java/ar/com/premates/presentation/viewmodel/settings/ModoDemoViewModel.kt
++++ /dev/null
+@@ -1,12 +0,0 @@
+-package ar.com.premates.presentation.viewmodel.settings
+-
+-import androidx.lifecycle.ViewModel
+-import ar.com.premates.data.local.ModoDemoLocalDataSource
+-import kotlinx.coroutines.flow.StateFlow
+-
+-/** Solo debug: prende los jugadores de prueba y simula llegadas para la demo. */
+-class ModoDemoViewModel(private val demo: ModoDemoLocalDataSource) : ViewModel() {
+-    val activo: StateFlow<Boolean> = demo.activo
+-    fun cambiar(activo: Boolean) = demo.activar(activo)
+-    fun simularLlegada() = demo.simularLlegada()
+-}
+-- 
+2.43.0
+
