@@ -1,4 +1,4 @@
-From 2dfa13b5992dc5aed7af19c6e89472a7bc46ab09 Mon Sep 17 00:00:00 2001
+From e8932098e51fd0bbced4c856563f173341d5a1b4 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 5 Dec 2026 01:50:45 +0000
 Subject: [PATCH] fix(ux): las pantallas no muestran error un instante al
@@ -14,7 +14,9 @@ Content-Transfer-Encoding: 8bit
   segundo plano.
 - Mi perfil refresca en silencio si ya tenía datos y no los pisa con un error
   pasajero; Cerca conserva el último conteo bueno.
-- Cerca y el perfil de comunidad mantienen el estado 5 s al salir.
+
+Cerca y el perfil de comunidad siguen cortando los listeners al salir: no se
+retiene la lista de otras personas.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01QnWGtkvMkg1wpQEt216sN5
@@ -24,10 +26,9 @@ Claude-Session: https://claude.ai/code/session_01QnWGtkvMkg1wpQEt216sN5
  .../PerfilRepositoryFirestoreImpl.kt          |  3 +-
  ...enciaVisibilidadRepositoryFirestoreImpl.kt |  6 ++-
  .../PresenciaRemotaRepositoryFirestoreImpl.kt | 17 ++++---
- .../viewmodel/cerca/CercaZonaViewModel.kt     | 12 ++++-
+ .../viewmodel/cerca/CercaZonaViewModel.kt     |  8 +++-
  .../viewmodel/perfil/MiPerfilViewModel.kt     |  7 ++-
- .../perfil/PerfilComunidadViewModel.kt        |  2 +-
- 8 files changed, 93 insertions(+), 23 deletions(-)
+ 7 files changed, 89 insertions(+), 21 deletions(-)
 
 diff --git a/app/src/main/java/ar/com/premates/MainActivity.kt b/app/src/main/java/ar/com/premates/MainActivity.kt
 index dcc09aa..49f1fe5 100644
@@ -270,7 +271,7 @@ index a52213a..d3566ef 100644
          } catch (e: CancellationException) {
              throw e
 diff --git a/app/src/main/java/ar/com/premates/presentation/viewmodel/cerca/CercaZonaViewModel.kt b/app/src/main/java/ar/com/premates/presentation/viewmodel/cerca/CercaZonaViewModel.kt
-index 1d79d60..ef6402d 100644
+index 1d79d60..582582d 100644
 --- a/app/src/main/java/ar/com/premates/presentation/viewmodel/cerca/CercaZonaViewModel.kt
 +++ b/app/src/main/java/ar/com/premates/presentation/viewmodel/cerca/CercaZonaViewModel.kt
 @@ -109,12 +109,18 @@ class CercaZonaViewModel(
@@ -293,17 +294,6 @@ index 1d79d60..ef6402d 100644
              delay(cadaCuanto)
          }
      }
-@@ -143,7 +149,9 @@ class CercaZonaViewModel(
-         )
-     }.stateIn(
-         scope = viewModelScope,
--        started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 0, replayExpirationMillis = 0),
-+        // 5 s de gracia: al volver a la pestaña se ve el último estado en vez del
-+        // inicial, y si se fue de verdad igual se cortan las consultas.
-+        started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000),
-         initialValue = CercaZonaUiState(zonas = zonasEnMapa, zonaContada = zonas.firstOrNull())
-     )
- 
 diff --git a/app/src/main/java/ar/com/premates/presentation/viewmodel/perfil/MiPerfilViewModel.kt b/app/src/main/java/ar/com/premates/presentation/viewmodel/perfil/MiPerfilViewModel.kt
 index 593e2d4..171a974 100644
 --- a/app/src/main/java/ar/com/premates/presentation/viewmodel/perfil/MiPerfilViewModel.kt
@@ -334,19 +324,6 @@ index 593e2d4..171a974 100644
                  _uiState.value = MiPerfilUiState.Error("Error al cargar perfil de usuario: ${e.message}")
              }
          }
-diff --git a/app/src/main/java/ar/com/premates/presentation/viewmodel/perfil/PerfilComunidadViewModel.kt b/app/src/main/java/ar/com/premates/presentation/viewmodel/perfil/PerfilComunidadViewModel.kt
-index 206e68b..653d1e3 100644
---- a/app/src/main/java/ar/com/premates/presentation/viewmodel/perfil/PerfilComunidadViewModel.kt
-+++ b/app/src/main/java/ar/com/premates/presentation/viewmodel/perfil/PerfilComunidadViewModel.kt
-@@ -25,7 +25,7 @@ class PerfilComunidadViewModel(uid: String, repository: JugadoresZonaRepository)
-                 onFailure = { PerfilComunidadUiState.Error }
-             )
-         }.onStart { emit(PerfilComunidadUiState.Cargando) }
--    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(0, 0), PerfilComunidadUiState.Cargando)
-+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PerfilComunidadUiState.Cargando)
- 
-     /** HU-17: si no se puede leer la presencia, el perfil se muestra igual sin este dato. */
-     val ultimaVisita: StateFlow<UltimaVisita?> = repository.observarUltimaVisita(uid)
 -- 
 2.43.0
 
