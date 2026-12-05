@@ -1,0 +1,209 @@
+From 6f67dd4ead422036a1ecf8087e78885b3b934b7e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 5 Dec 2026 00:35:00 +0000
+Subject: [PATCH] chore(demo): script para cargar jugadores de prueba en
+ Firestore
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+tools/datos-demo/cargar.js usa el Admin SDK (funciona en Spark) para
+escribir usuarios/ y presencias/ con uids "demo-": 10 personas en la
+sede, Informática y las dos plazas, con Riot ID, Discord, Instagram,
+ícono de LoL y algunas verificadas. "llegada" simula que entra alguien
+(dispara HU-13) y "borrar" limpia todo. La clave no va al repo.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QnWGtkvMkg1wpQEt216sN5
+---
+ tools/datos-demo/.gitignore   |   5 ++
+ tools/datos-demo/cargar.js    | 143 ++++++++++++++++++++++++++++++++++
+ tools/datos-demo/package.json |  14 ++++
+ 3 files changed, 162 insertions(+)
+ create mode 100644 tools/datos-demo/.gitignore
+ create mode 100644 tools/datos-demo/cargar.js
+ create mode 100644 tools/datos-demo/package.json
+
+diff --git a/tools/datos-demo/.gitignore b/tools/datos-demo/.gitignore
+new file mode 100644
+index 0000000..2373b24
+--- /dev/null
++++ b/tools/datos-demo/.gitignore
+@@ -0,0 +1,5 @@
++node_modules/
++# La clave de la cuenta de servicio NUNCA va al repo.
++*.json
++!package.json
++!package-lock.json
+diff --git a/tools/datos-demo/cargar.js b/tools/datos-demo/cargar.js
+new file mode 100644
+index 0000000..4fc58be
+--- /dev/null
++++ b/tools/datos-demo/cargar.js
+@@ -0,0 +1,143 @@
++/*
++ * Jugadores de prueba en Firestore para la demo de Premates.
++ *
++ * Escribe documentos reales en `usuarios/{uid}` y `presencias/{uid}` con uids que
++ * empiezan con "demo-", así la app los muestra como a cualquier otro jugador: conteo
++ * (HU-10), lista (HU-11), perfil y contacto (HU-12), insignia de verificado (HU-19) y el
++ * aviso de llegada (HU-13, HU-14).
++ *
++ * Usa el Admin SDK, que no pasa por las reglas de Firestore. Funciona en el plan Spark.
++ *
++ * Uso (desde esta carpeta, con la clave de la cuenta de servicio en clave.json):
++ *   npm install
++ *   node cargar.js cargar              carga a todos, "adentro" por 12 horas
++ *   node cargar.js llegada [zona]      simula que entra alguien nuevo (por defecto, a la sede)
++ *   node cargar.js borrar              borra todo lo que empieza con "demo-"
++ *
++ * La clave se baja de la consola de Firebase: Configuración del proyecto →
++ * Cuentas de servicio → Generar nueva clave privada. Guardala como clave.json acá
++ * (el .gitignore la deja afuera del repo) o pasá la ruta en GOOGLE_APPLICATION_CREDENTIALS.
++ */
++const path = require('path');
++const fs = require('fs');
++const admin = require('firebase-admin');
++
++const RUTA_CLAVE = process.env.GOOGLE_APPLICATION_CREDENTIALS || path.join(__dirname, 'clave.json');
++if (!fs.existsSync(RUTA_CLAVE)) {
++  console.error(`No encuentro la clave de la cuenta de servicio en ${RUTA_CLAVE}.`);
++  console.error('Bajala de Firebase → Configuración del proyecto → Cuentas de servicio y guardala como clave.json.');
++  process.exit(1);
++}
++admin.initializeApp({ credential: admin.credential.cert(require(RUTA_CLAVE)) });
++const db = admin.firestore();
++const { Timestamp } = admin.firestore;
++
++const PREFIJO = 'demo-';
++const ZONAS = ['sede-trelew', 'informatica-trelew', 'plaza-independencia', 'plaza-centenario'];
++/** Las presencias quedan vigentes este tiempo (la app descarta las de más de 45 min sin actividad). */
++const VIGENCIA_MS = 12 * 60 * 60 * 1000;
++/** Íconos de perfil de LoL reales (Data Dragon) para que las fotos se vean como en el cliente. */
++const ICONO = (id) => `https://ddragon.leagueoflegends.com/cdn/14.24.1/img/profileicon/${id}.png`;
++
++// Personas ficticias. "Ver estadísticas" no va a encontrar estas cuentas en Riot.
++const PRESENTES = [
++  { zona: 'sede-trelew', riotId: 'Nahuel#LAS', discord: 'nahuel.rz', instagram: 'nahuelrz_', verificado: true, icono: 4568, llegoHaceMin: 38 },
++  { zona: 'sede-trelew', riotId: 'mili tejada#ARG', discord: 'milit', instagram: 'mili.tejada', verificado: true, icono: 5367, llegoHaceMin: 21 },
++  { zona: 'sede-trelew', riotId: 'Juanchi#7777', discord: 'juanchi7777', instagram: null, verificado: false, icono: 29, llegoHaceMin: 9 },
++  { zona: 'sede-trelew', riotId: 'Rocío#mid', discord: null, instagram: 'ro.diaz.ok', verificado: false, icono: 4655, llegoHaceMin: 3 },
++  { zona: 'informatica-trelew', riotId: 'Fran Gómez#TRW', discord: 'frangomez', instagram: 'fran.gomez.dev', verificado: true, icono: 588, llegoHaceMin: 52 },
++  { zona: 'informatica-trelew', riotId: 'Tomi#2005', discord: 'tomi2005', instagram: null, verificado: false, icono: 7, llegoHaceMin: 17 },
++  { zona: 'informatica-trelew', riotId: 'Kaiser#LAS1', discord: 'kaiser.las', instagram: 'kaiser_lol', verificado: true, icono: 3505, llegoHaceMin: 6 },
++  { zona: 'plaza-independencia', riotId: 'elgalesito#CHU', discord: 'elgalesito', instagram: 'el.galesito', verificado: false, icono: 1105, llegoHaceMin: 14 },
++  { zona: 'plaza-independencia', riotId: 'Benja#9009', discord: 'benja9009', instagram: 'benjaa.ok', verificado: true, icono: 4834, llegoHaceMin: 5 },
++  { zona: 'plaza-centenario', riotId: 'luzdeluna#lune', discord: null, instagram: 'luz.de.luna_', verificado: false, icono: 3379, llegoHaceMin: 27 },
++];
++
++const LLEGADAS = [
++  { riotId: 'Lauti#4421', discord: 'lauti4421', instagram: 'lautaro.mz', verificado: true, icono: 4644 },
++  { riotId: 'Cami#LAS', discord: null, instagram: 'cami.ruiz_', verificado: false, icono: 5100 },
++  { riotId: 'Santi Ojeda#TRW', discord: 'santiojeda', instagram: null, verificado: true, icono: 4022 },
++];
++
++const uidDe = (riotId) => PREFIJO + riotId.split('#')[0].normalize('NFD')
++  .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
++
++function usuario(p) {
++  return {
++    nombre: p.riotId.split('#')[0],
++    fotoUrl: ICONO(p.icono),
++    riotId: p.riotId,
++    region: 'LAS',
++    discord: p.discord,
++    instagram: p.instagram,
++    visible: true,
++    riotVerificado: p.verificado,
++  };
++}
++
++function presencia(zona, entradaMs) {
++  return {
++    zonaId: zona,
++    dentro: true,
++    ultimaEntrada: Timestamp.fromMillis(entradaMs),
++    ultimaSalida: null,
++    // A futuro: así no vence durante la demo y no hace falta renovarla.
++    ultimaActividad: Timestamp.fromMillis(Date.now() + VIGENCIA_MS),
++  };
++}
++
++async function cargar() {
++  const lote = db.batch();
++  for (const p of PRESENTES) {
++    const uid = uidDe(p.riotId);
++    lote.set(db.collection('usuarios').doc(uid), usuario(p));
++    lote.set(db.collection('presencias').doc(uid), presencia(p.zona, Date.now() - p.llegoHaceMin * 60_000));
++  }
++  await lote.commit();
++  for (const zona of ZONAS) {
++    console.log(`${zona}: ${PRESENTES.filter((p) => p.zona === zona).map((p) => p.riotId).join(', ')}`);
++  }
++  console.log(`Listo: ${PRESENTES.length} jugadores de prueba adentro por 12 horas.`);
++}
++
++async function llegada(zona = 'sede-trelew') {
++  if (!ZONAS.includes(zona)) {
++    console.error(`Zona desconocida: ${zona}. Usá una de: ${ZONAS.join(', ')}`);
++    process.exit(1);
++  }
++  // El primero de la lista que todavía no esté adentro de esa zona.
++  const docs = await Promise.all(LLEGADAS.map((p) => db.collection('presencias').doc(uidDe(p.riotId)).get()));
++  const i = docs.findIndex((d) => !d.exists || d.get('zonaId') !== zona || d.get('dentro') !== true);
++  const p = LLEGADAS[i === -1 ? 0 : i];
++  const uid = uidDe(p.riotId);
++  // Primero el perfil: la app lo lee cuando ve la presencia nueva.
++  await db.collection('usuarios').doc(uid).set(usuario(p));
++  await db.collection('presencias').doc(uid).set(presencia(zona, Date.now()));
++  console.log(`${p.riotId} llegó a ${zona}. Los celulares que estén en esa zona reciben el aviso.`);
++}
++
++async function borrar() {
++  let total = 0;
++  for (const col of ['presencias', 'usuarios']) {
++    const snap = await db.collection(col)
++      .where(admin.firestore.FieldPath.documentId(), '>=', PREFIJO)
++      .where(admin.firestore.FieldPath.documentId(), '<', PREFIJO + '')
++      .get();
++    const lote = db.batch();
++    snap.docs.forEach((d) => lote.delete(d.ref));
++    await lote.commit();
++    total += snap.size;
++  }
++  console.log(`Borrados ${total} documentos de prueba.`);
++}
++
++const [comando, arg] = process.argv.slice(2);
++const acciones = { cargar, llegada: () => llegada(arg), borrar };
++if (!acciones[comando]) {
++  console.log('Uso: node cargar.js cargar | llegada [zona] | borrar');
++  process.exit(1);
++}
++acciones[comando]().then(() => process.exit(0)).catch((e) => {
++  console.error('Falló:', e.message);
++  process.exit(1);
++});
+diff --git a/tools/datos-demo/package.json b/tools/datos-demo/package.json
+new file mode 100644
+index 0000000..48cd53a
+--- /dev/null
++++ b/tools/datos-demo/package.json
+@@ -0,0 +1,14 @@
++{
++  "name": "premates-datos-demo",
++  "private": true,
++  "description": "Carga jugadores de prueba en Firestore para la demo de Premates",
++  "type": "commonjs",
++  "scripts": {
++    "cargar": "node cargar.js cargar",
++    "llegada": "node cargar.js llegada",
++    "borrar": "node cargar.js borrar"
++  },
++  "dependencies": {
++    "firebase-admin": "^13.0.0"
++  }
++}
+-- 
+2.43.0
+
