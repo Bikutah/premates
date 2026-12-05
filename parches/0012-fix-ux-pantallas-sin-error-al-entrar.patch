@@ -1,0 +1,352 @@
+From 2dfa13b5992dc5aed7af19c6e89472a7bc46ab09 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 5 Dec 2026 01:50:45 +0000
+Subject: [PATCH] fix(ux): las pantallas no muestran error un instante al
+ entrar
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- Las pestañas de la barra inferior guardan y restauran su estado en vez de
+  apilarse: volver a Cerca o Perfil no arranca un ViewModel de cero.
+- Las lecturas de Firestore con Source.SERVER reintentan si el cliente todavía
+  no reconectó (UNAVAILABLE), que es lo que pasa al abrir la app o volver de
+  segundo plano.
+- Mi perfil refresca en silencio si ya tenía datos y no los pisa con un error
+  pasajero; Cerca conserva el último conteo bueno.
+- Cerca y el perfil de comunidad mantienen el estado 5 s al salir.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QnWGtkvMkg1wpQEt216sN5
+---
+ .../main/java/ar/com/premates/MainActivity.kt | 45 +++++++++++++++----
+ .../main/java/ar/com/premates/data/TaskExt.kt | 24 ++++++++++
+ .../PerfilRepositoryFirestoreImpl.kt          |  3 +-
+ ...enciaVisibilidadRepositoryFirestoreImpl.kt |  6 ++-
+ .../PresenciaRemotaRepositoryFirestoreImpl.kt | 17 ++++---
+ .../viewmodel/cerca/CercaZonaViewModel.kt     | 12 ++++-
+ .../viewmodel/perfil/MiPerfilViewModel.kt     |  7 ++-
+ .../perfil/PerfilComunidadViewModel.kt        |  2 +-
+ 8 files changed, 93 insertions(+), 23 deletions(-)
+
+diff --git a/app/src/main/java/ar/com/premates/MainActivity.kt b/app/src/main/java/ar/com/premates/MainActivity.kt
+index dcc09aa..49f1fe5 100644
+--- a/app/src/main/java/ar/com/premates/MainActivity.kt
++++ b/app/src/main/java/ar/com/premates/MainActivity.kt
+@@ -117,6 +117,26 @@ class MainActivity : ComponentActivity() {
+ 
+                 fun navigateSettings() = navController.navigate(PrematesRoute.Settings.route)
+ 
++                /**
++                 * Las pestañas (Buscar, Cerca, Perfil) no se apilan: se guarda el estado
++                 * de la que se deja y se restaura la que se abre. Así al volver no se
++                 * crea un ViewModel nuevo que arranca de cero y vuelve a consultar todo.
++                 * El resto de las rutas navega como siempre.
++                 */
++                fun navegar(route: String) {
++                    if (route !in RUTAS_PESTANIAS) {
++                        navController.navigate(route)
++                        return
++                    }
++                    navController.navigate(route) {
++                        val raiz = runCatching { navController.getBackStackEntry(PrematesRoute.Home.route) }
++                            .getOrNull()?.destination?.id ?: navController.graph.id
++                        popUpTo(raiz) { saveState = true }
++                        launchSingleTop = true
++                        restoreState = true
++                    }
++                }
++
+                 fun irAPermisos(solicitar: Boolean) =
+                     navController.navigate(PrematesRoute.Permisos.createRoute(solicitar))
+ 
+@@ -155,7 +175,7 @@ class MainActivity : ComponentActivity() {
+                     ) {
+                         HomeScreen(
+                             currentRoute       = currentRoute,
+-                            onNavigate         = { navController.navigate(it) },
++                            onNavigate         = { navegar(it) },
+                             onLogout           = ::logout,
+                             onNavigateSettings = ::navigateSettings,
+                             estaLogueado       = estaLogueado,
+@@ -170,7 +190,7 @@ class MainActivity : ComponentActivity() {
+                     ) {
+                         CercaScreen(
+                             currentRoute       = currentRoute,
+-                            onNavigate         = { navController.navigate(it) },
++                            onNavigate         = { navegar(it) },
+                             onLogout           = ::logout,
+                             onNavigateSettings = ::navigateSettings,
+                             estaLogueado       = estaLogueado,
+@@ -204,7 +224,7 @@ class MainActivity : ComponentActivity() {
+                     ) {
+                         ar.com.premates.presentation.ui.perfil.MiPerfilScreen(
+                             currentRoute       = currentRoute,
+-                            onNavigate         = { navController.navigate(it) },
++                            onNavigate         = { navegar(it) },
+                             onLogout           = ::logout,
+                             onNavigateSettings = ::navigateSettings,
+                             estaLogueado       = estaLogueado,
+@@ -227,7 +247,7 @@ class MainActivity : ComponentActivity() {
+                                 perfilViewModel.cargarPerfil()
+                                 navController.popBackStack()
+                             },
+-                            onNavigate         = { navController.navigate(it) },
++                            onNavigate         = { navegar(it) },
+                             onLogout           = ::logout,
+                             onNavigateSettings = ::navigateSettings
+                         )
+@@ -241,7 +261,7 @@ class MainActivity : ComponentActivity() {
+                     ) {
+                         EditarPerfilScreen(
+                             currentRoute       = currentRoute,
+-                            onNavigate         = { navController.navigate(it) },
++                            onNavigate         = { navegar(it) },
+                             onBack             = {
+                                 perfilViewModel.cargarPerfil()
+                                 navController.popBackStack()
+@@ -260,7 +280,7 @@ class MainActivity : ComponentActivity() {
+                     ) {
+                         SettingsScreen(
+                             currentRoute      = currentRoute,
+-                            onNavigate        = { navController.navigate(it) },
++                            onNavigate        = { navegar(it) },
+                             onBack            = { navController.popBackStack() },
+                             onLogout          = ::logout,
+                             estaLogueado      = estaLogueado,
+@@ -281,7 +301,7 @@ class MainActivity : ComponentActivity() {
+                     ) {
+                         DetallePartidaScreen(
+                             currentRoute       = currentRoute,
+-                            onNavigate         = { navController.navigate(it) },
++                            onNavigate         = { navegar(it) },
+                             onLogout           = ::logout,
+                             onNavigateSettings = ::navigateSettings,
+                             estaLogueado       = estaLogueado,
+@@ -298,7 +318,7 @@ class MainActivity : ComponentActivity() {
+                     ) { entry ->
+                         ar.com.premates.presentation.ui.perfil.PerfilComunidadScreen(
+                             uid = entry.arguments?.getString("uid").orEmpty(),
+-                            onNavigate = { navController.navigate(it) },
++                            onNavigate = { navegar(it) },
+                             onLogout = ::logout,
+                             onNavigateSettings = ::navigateSettings,
+                             onBack = { navController.popBackStack() },
+@@ -321,7 +341,7 @@ class MainActivity : ComponentActivity() {
+                     ) {
+                         ar.com.premates.presentation.ui.perfil.JugadorPerfilScreen(
+                             currentRoute       = currentRoute,
+-                            onNavigate         = { navController.navigate(it) },
++                            onNavigate         = { navegar(it) },
+                             onLogout           = ::logout,
+                             onNavigateSettings = ::navigateSettings,
+                             estaLogueado       = estaLogueado,
+@@ -345,3 +365,10 @@ class MainActivity : ComponentActivity() {
+         }
+     }
+ }
++
++/** Rutas de la barra de navegación inferior: se cambian sin apilarse (ver `navegar`). */
++private val RUTAS_PESTANIAS = setOf(
++    PrematesRoute.Home.route,
++    PrematesRoute.Nearby.route,
++    PrematesRoute.MiPerfil.route
++)
+diff --git a/app/src/main/java/ar/com/premates/data/TaskExt.kt b/app/src/main/java/ar/com/premates/data/TaskExt.kt
+index d602bf6..b953b03 100644
+--- a/app/src/main/java/ar/com/premates/data/TaskExt.kt
++++ b/app/src/main/java/ar/com/premates/data/TaskExt.kt
+@@ -1,6 +1,8 @@
+ package ar.com.premates.data
+ 
+ import com.google.android.gms.tasks.Task
++import com.google.firebase.firestore.FirebaseFirestoreException
++import kotlinx.coroutines.delay
+ import kotlinx.coroutines.suspendCancellableCoroutine
+ import kotlin.coroutines.resume
+ import kotlin.coroutines.resumeWithException
+@@ -14,3 +16,25 @@ internal suspend fun <T> Task<T>.esperar(): T = suspendCancellableCoroutine { co
+     addOnFailureListener { cont.resumeWithException(it) }
+     addOnCanceledListener { cont.cancel() }
+ }
++
++/**
++ * Reintenta una lectura de Firestore que falló porque el cliente todavía no tenía
++ * conexión (`UNAVAILABLE`). Pasa justo al abrir la app o al volver de segundo plano:
++ * las lecturas con `Source.SERVER` fallan al toque mientras el canal se reconecta y
++ * un segundo después andan. Sin esto la pantalla mostraba "error de conexión" un
++ * instante. Si sigue sin conexión después de [esperas], se propaga el error.
++ */
++internal suspend fun <T> reintentarSiSinConexion(
++    esperas: List<Long> = listOf(500L, 1_000L, 2_000L),
++    lectura: suspend () -> T
++): T {
++    for (espera in esperas) {
++        try {
++            return lectura()
++        } catch (e: FirebaseFirestoreException) {
++            if (e.code != FirebaseFirestoreException.Code.UNAVAILABLE) throw e
++            delay(espera)
++        }
++    }
++    return lectura()
++}
+diff --git a/app/src/main/java/ar/com/premates/data/repository/PerfilRepositoryFirestoreImpl.kt b/app/src/main/java/ar/com/premates/data/repository/PerfilRepositoryFirestoreImpl.kt
+index c7bf3cc..2be6fa6 100644
+--- a/app/src/main/java/ar/com/premates/data/repository/PerfilRepositoryFirestoreImpl.kt
++++ b/app/src/main/java/ar/com/premates/data/repository/PerfilRepositoryFirestoreImpl.kt
+@@ -1,5 +1,6 @@
+ package ar.com.premates.data.repository
+ 
++import ar.com.premates.data.reintentarSiSinConexion
+ import ar.com.premates.data.remote.FirestoreContrato
+ import ar.com.premates.domain.model.UsuarioPerfil
+ import ar.com.premates.domain.repository.PerfilRepository
+@@ -22,7 +23,7 @@ class PerfilRepositoryFirestoreImpl(
+     private val col get() = firestore.collection(FirestoreContrato.Usuarios.COLECCION)
+ 
+     override suspend fun obtenerPerfil(uid: String): Result<UsuarioPerfil?> = resultado {
+-        val snap = col.document(uid).get(Source.SERVER).await()
++        val snap = reintentarSiSinConexion { col.document(uid).get(Source.SERVER).await() }
+         if (!snap.exists()) return@resultado null
+         // HU-06 puede crear solo la preferencia antes del alta del perfil.
+         if (snap.getString(FirestoreContrato.Usuarios.RIOT_ID).isNullOrBlank()) return@resultado null
+diff --git a/app/src/main/java/ar/com/premates/data/repository/PreferenciaVisibilidadRepositoryFirestoreImpl.kt b/app/src/main/java/ar/com/premates/data/repository/PreferenciaVisibilidadRepositoryFirestoreImpl.kt
+index 7eb19b8..7fcb5eb 100644
+--- a/app/src/main/java/ar/com/premates/data/repository/PreferenciaVisibilidadRepositoryFirestoreImpl.kt
++++ b/app/src/main/java/ar/com/premates/data/repository/PreferenciaVisibilidadRepositoryFirestoreImpl.kt
+@@ -1,5 +1,6 @@
+ package ar.com.premates.data.repository
+ 
++import ar.com.premates.data.reintentarSiSinConexion
+ import ar.com.premates.data.remote.FirestoreContrato.Usuarios
+ import ar.com.premates.data.remote.FirestoreContrato.Presencias
+ import ar.com.premates.domain.repository.PreferenciaVisibilidadRepository
+@@ -15,8 +16,9 @@ class PreferenciaVisibilidadRepositoryFirestoreImpl(
+     private val firestore: FirebaseFirestore
+ ) : PreferenciaVisibilidadRepository {
+     override suspend fun consultar(uid: String): Result<Boolean> = resultado {
+-        firestore.collection(Usuarios.COLECCION).document(uid)
+-            .get(Source.SERVER).await().getBoolean(Usuarios.VISIBLE) == true
++        reintentarSiSinConexion {
++            firestore.collection(Usuarios.COLECCION).document(uid).get(Source.SERVER).await()
++        }.getBoolean(Usuarios.VISIBLE) == true
+     }
+ 
+     override suspend fun guardar(uid: String, visible: Boolean): Result<Unit> = resultado {
+diff --git a/app/src/main/java/ar/com/premates/data/repository/PresenciaRemotaRepositoryFirestoreImpl.kt b/app/src/main/java/ar/com/premates/data/repository/PresenciaRemotaRepositoryFirestoreImpl.kt
+index a52213a..d3566ef 100644
+--- a/app/src/main/java/ar/com/premates/data/repository/PresenciaRemotaRepositoryFirestoreImpl.kt
++++ b/app/src/main/java/ar/com/premates/data/repository/PresenciaRemotaRepositoryFirestoreImpl.kt
+@@ -2,6 +2,7 @@ package ar.com.premates.data.repository
+ 
+ import android.util.Log
+ import ar.com.premates.data.esperar
++import ar.com.premates.data.reintentarSiSinConexion
+ import ar.com.premates.data.remote.FirestoreContrato.Presencias
+ import ar.com.premates.domain.model.EscrituraPresencia
+ import ar.com.premates.domain.repository.PresenciaRemotaRepository
+@@ -46,13 +47,15 @@ class PresenciaRemotaRepositoryFirestoreImpl(
+      */
+     override suspend fun contarEnZona(zonaId: String, desdeMillis: Long): Result<Int> =
+         try {
+-            val conteo = firestore.collection(Presencias.COLECCION)
+-                .whereEqualTo(Presencias.ZONA_ID, zonaId)
+-                .whereEqualTo(Presencias.DENTRO, true)
+-                .whereGreaterThanOrEqualTo(Presencias.ULTIMA_ACTIVIDAD, Timestamp(Date(desdeMillis)))
+-                .count()
+-                .get(AggregateSource.SERVER)
+-                .esperar()
++            val conteo = reintentarSiSinConexion {
++                firestore.collection(Presencias.COLECCION)
++                    .whereEqualTo(Presencias.ZONA_ID, zonaId)
++                    .whereEqualTo(Presencias.DENTRO, true)
++                    .whereGreaterThanOrEqualTo(Presencias.ULTIMA_ACTIVIDAD, Timestamp(Date(desdeMillis)))
++                    .count()
++                    .get(AggregateSource.SERVER)
++                    .esperar()
++            }
+             Result.success(conteo.count.toInt())
+         } catch (e: CancellationException) {
+             throw e
+diff --git a/app/src/main/java/ar/com/premates/presentation/viewmodel/cerca/CercaZonaViewModel.kt b/app/src/main/java/ar/com/premates/presentation/viewmodel/cerca/CercaZonaViewModel.kt
+index 1d79d60..ef6402d 100644
+--- a/app/src/main/java/ar/com/premates/presentation/viewmodel/cerca/CercaZonaViewModel.kt
++++ b/app/src/main/java/ar/com/premates/presentation/viewmodel/cerca/CercaZonaViewModel.kt
+@@ -109,12 +109,18 @@ class CercaZonaViewModel(
+ 
+     private fun consultarCadaTanto(zona: Zona): Flow<Consulta> = flow {
+         emit(Consulta(zona, ConteoZona.Cargando, visible = null))
++        var ultimo: Consulta? = null
+         while (true) {
+             val conteo = contarOtros(zona.id).fold(
+                 onSuccess = { ConteoZona.Listo(it) },
+                 onFailure = { ConteoZona.Error }
+             )
+-            emit(Consulta(zona, conteo, miVisibilidad().getOrNull()))
++            // Un refresco que falla no borra el último conteo bueno: el error se
++            // muestra solo si nunca se pudo contar.
++            val consulta = ultimo.takeIf { conteo is ConteoZona.Error }
++                ?: Consulta(zona, conteo, miVisibilidad().getOrNull())
++            if (conteo is ConteoZona.Listo) ultimo = consulta
++            emit(consulta)
+             delay(cadaCuanto)
+         }
+     }
+@@ -143,7 +149,9 @@ class CercaZonaViewModel(
+         )
+     }.stateIn(
+         scope = viewModelScope,
+-        started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 0, replayExpirationMillis = 0),
++        // 5 s de gracia: al volver a la pestaña se ve el último estado en vez del
++        // inicial, y si se fue de verdad igual se cortan las consultas.
++        started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000),
+         initialValue = CercaZonaUiState(zonas = zonasEnMapa, zonaContada = zonas.firstOrNull())
+     )
+ 
+diff --git a/app/src/main/java/ar/com/premates/presentation/viewmodel/perfil/MiPerfilViewModel.kt b/app/src/main/java/ar/com/premates/presentation/viewmodel/perfil/MiPerfilViewModel.kt
+index 593e2d4..171a974 100644
+--- a/app/src/main/java/ar/com/premates/presentation/viewmodel/perfil/MiPerfilViewModel.kt
++++ b/app/src/main/java/ar/com/premates/presentation/viewmodel/perfil/MiPerfilViewModel.kt
+@@ -68,7 +68,10 @@ class MiPerfilViewModel(
+             fotoCuentaUrl = fotoCuentaUrl
+         )
+ 
+-        _uiState.value = MiPerfilUiState.Cargando
++        // Si ya hay algo en pantalla, se refresca en silencio: sin volver al loader y
++        // sin pisar los datos con un error pasajero al volver a la pestaña.
++        val mostrado = _uiState.value.takeIf { it is MiPerfilUiState.Exito || it is MiPerfilUiState.SinRiotId }
++        if (mostrado == null) _uiState.value = MiPerfilUiState.Cargando
+         carga = viewModelScope.launch {
+             val email = loginRepository.emailActual()
+             val resultadoUsuario = obtenerPerfilPropio(uid)
+@@ -125,11 +128,13 @@ class MiPerfilViewModel(
+                         perfilLol = perfilLol
+                     )
+                 }.onFailure { e ->
++                    if (mostrado is MiPerfilUiState.Exito && mostrado.usuario.riotId.trim() == cleanRiotId) return@onFailure
+                     _uiState.value = MiPerfilUiState.Error(
+                         "No se pudo cargar "+usuario.riotId+". Revisá el Riot ID y la conexión con el servidor e intentá nuevamente."
+                     )
+                 }
+             }.onFailure { e ->
++                if (mostrado != null) return@onFailure
+                 _uiState.value = MiPerfilUiState.Error("Error al cargar perfil de usuario: ${e.message}")
+             }
+         }
+diff --git a/app/src/main/java/ar/com/premates/presentation/viewmodel/perfil/PerfilComunidadViewModel.kt b/app/src/main/java/ar/com/premates/presentation/viewmodel/perfil/PerfilComunidadViewModel.kt
+index 206e68b..653d1e3 100644
+--- a/app/src/main/java/ar/com/premates/presentation/viewmodel/perfil/PerfilComunidadViewModel.kt
++++ b/app/src/main/java/ar/com/premates/presentation/viewmodel/perfil/PerfilComunidadViewModel.kt
+@@ -25,7 +25,7 @@ class PerfilComunidadViewModel(uid: String, repository: JugadoresZonaRepository)
+                 onFailure = { PerfilComunidadUiState.Error }
+             )
+         }.onStart { emit(PerfilComunidadUiState.Cargando) }
+-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(0, 0), PerfilComunidadUiState.Cargando)
++    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PerfilComunidadUiState.Cargando)
+ 
+     /** HU-17: si no se puede leer la presencia, el perfil se muestra igual sin este dato. */
+     val ultimaVisita: StateFlow<UltimaVisita?> = repository.observarUltimaVisita(uid)
+-- 
+2.43.0
+
