@@ -1,0 +1,222 @@
+From 99c2453dd19950700e496f693d9b005f4bce8401 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 5 Dec 2026 02:02:02 +0000
+Subject: [PATCH] =?UTF-8?q?perf:=20cache=20de=20im=C3=A1genes=20y=20de=20r?=
+ =?UTF-8?q?espuestas=20repetidas?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- Coil: un ImageLoader para toda la app con cache en memoria (25 %) y en disco
+  (100 MB), sin revalidar los íconos de Data Dragon, que llevan la versión en
+  la URL. Al reabrir la app los íconos salen del disco.
+- CacheMemoria (data/local): LRU en memoria con vencimiento opcional.
+- Buscador: invocador, perfil e historial quedan 5 minutos en memoria. Volver a
+  un perfil ya visto no pide nada a la API.
+- Detalle de partida: sin vencimiento, porque una partida terminada no cambia.
+- Solo se guardan las respuestas exitosas: Reintentar sigue yendo a la red.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QnWGtkvMkg1wpQEt216sN5
+---
+ .../ar/com/premates/PrematesApplication.kt    | 29 +++++++++++++-
+ .../com/premates/data/local/CacheMemoria.kt   | 40 +++++++++++++++++++
+ .../BuscadorRepositoryRemoteImpl.kt           | 22 ++++++----
+ .../DetallePartidaRepositoryRemoteImpl.kt     |  9 +++--
+ 4 files changed, 88 insertions(+), 12 deletions(-)
+ create mode 100644 app/src/main/java/ar/com/premates/data/local/CacheMemoria.kt
+
+diff --git a/app/src/main/java/ar/com/premates/PrematesApplication.kt b/app/src/main/java/ar/com/premates/PrematesApplication.kt
+index 31f4547..20b721e 100644
+--- a/app/src/main/java/ar/com/premates/PrematesApplication.kt
++++ b/app/src/main/java/ar/com/premates/PrematesApplication.kt
+@@ -1,6 +1,10 @@
+ package ar.com.premates
+ 
+ import android.app.Application
++import coil.ImageLoader
++import coil.ImageLoaderFactory
++import coil.disk.DiskCache
++import coil.memory.MemoryCache
+ import ar.com.premates.di.appModule
+ import ar.com.premates.di.zonaModule
+ import ar.com.premates.domain.repository.NotificacionesRepository
+@@ -15,7 +19,7 @@ import org.koin.android.ext.koin.androidContext
+ import org.koin.android.ext.koin.androidLogger
+ import org.koin.core.context.startKoin
+ 
+-class PrematesApplication : Application() {
++class PrematesApplication : Application(), ImageLoaderFactory {
+ 
+     /** Vive lo mismo que el proceso: no depende de ninguna pantalla. */
+     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+@@ -40,6 +44,27 @@ class PrematesApplication : Application() {
+         val observarLlegadas: ObservarLlegadasAZonaUseCase = get()
+         val notificaciones: NotificacionesRepository = get()
+         appScope.launch { observarLlegadas().collect(notificaciones::notificarLlegadaDeOtro) }
+-
+     }
++
++    /**
++     * Un solo cargador de imágenes para toda la app. Los íconos de campeones, perfiles
++     * y rangos son URLs de Data Dragon con la versión en la ruta, así que no cambian:
++     * se guardan en memoria y en disco y no se vuelven a descargar aunque el servidor
++     * pida revalidarlos. Al reabrir la app salen del disco al instante.
++     */
++    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
++        .memoryCache {
++            MemoryCache.Builder(this)
++                .maxSizePercent(0.25)
++                .build()
++        }
++        .diskCache {
++            DiskCache.Builder()
++                .directory(cacheDir.resolve("imagenes"))
++                .maxSizeBytes(100L * 1024 * 1024)
++                .build()
++        }
++        .respectCacheHeaders(false)
++        .crossfade(true)
++        .build()
+ }
+diff --git a/app/src/main/java/ar/com/premates/data/local/CacheMemoria.kt b/app/src/main/java/ar/com/premates/data/local/CacheMemoria.kt
+new file mode 100644
+index 0000000..8d81680
+--- /dev/null
++++ b/app/src/main/java/ar/com/premates/data/local/CacheMemoria.kt
+@@ -0,0 +1,40 @@
++package ar.com.premates.data.local
++
++import kotlin.time.Duration
++
++/**
++ * Cache en memoria para respuestas que el usuario pide seguido (perfil, historial,
++ * detalle de partida). Guarda hasta [maxEntradas] y descarta la menos usada. Si
++ * [vigencia] es null, lo guardado no vence (sirve para datos que no cambian, como
++ * una partida terminada). Vive lo que el proceso: al cerrar la app se pierde.
++ */
++class CacheMemoria<K, V>(
++    private val maxEntradas: Int,
++    private val vigencia: Duration?,
++    private val reloj: () -> Long = System::currentTimeMillis
++) {
++    private val entradas = object : LinkedHashMap<K, Pair<Long, V>>(16, 0.75f, true) {
++        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, Pair<Long, V>>) = size > maxEntradas
++    }
++
++    @Synchronized
++    fun obtener(clave: K): V? {
++        val (guardado, valor) = entradas[clave] ?: return null
++        if (vigencia != null && reloj() - guardado > vigencia.inWholeMilliseconds) {
++            entradas.remove(clave)
++            return null
++        }
++        return valor
++    }
++
++    @Synchronized
++    fun guardar(clave: K, valor: V) {
++        entradas[clave] = reloj() to valor
++    }
++
++    /** Devuelve lo guardado o lo carga. Solo se guardan los resultados exitosos. */
++    suspend fun obtenerOCargar(clave: K, cargar: suspend () -> Result<V>): Result<V> {
++        obtener(clave)?.let { return Result.success(it) }
++        return cargar().onSuccess { guardar(clave, it) }
++    }
++}
+diff --git a/app/src/main/java/ar/com/premates/data/repository/BuscadorRepositoryRemoteImpl.kt b/app/src/main/java/ar/com/premates/data/repository/BuscadorRepositoryRemoteImpl.kt
+index 0538629..d6a4465 100644
+--- a/app/src/main/java/ar/com/premates/data/repository/BuscadorRepositoryRemoteImpl.kt
++++ b/app/src/main/java/ar/com/premates/data/repository/BuscadorRepositoryRemoteImpl.kt
+@@ -1,5 +1,6 @@
+ package ar.com.premates.data.repository
+ 
++import ar.com.premates.data.local.CacheMemoria
+ import ar.com.premates.data.remote.ApiConfig
+ import ar.com.premates.data.remote.aErrorApp
+ import ar.com.premates.data.remote.dto.JugadorResumenDto
+@@ -11,11 +12,18 @@ import io.ktor.client.HttpClient
+ import io.ktor.client.call.body
+ import io.ktor.client.request.get
+ import io.ktor.http.isSuccess
++import kotlin.time.Duration.Companion.minutes
+ 
+ class BuscadorRepositoryRemoteImpl(
+-    private val client: HttpClient
++    private val client: HttpClient,
++    // Volver a un perfil que ya se vio no vuelve a pedirlo a la API por unos minutos.
++    private val jugadores: CacheMemoria<String, BusquedaReciente> = CacheMemoria(30, 5.minutes),
++    private val perfiles: CacheMemoria<String, Perfil> = CacheMemoria(30, 5.minutes),
++    private val historiales: CacheMemoria<String, List<ar.com.premates.domain.model.Partida>> = CacheMemoria(60, 5.minutes)
+ ) : BuscadorRepository {
+ 
++    private fun clave(vararg partes: Any) = partes.joinToString("|") { it.toString().trim().lowercase() }
++
+     override suspend fun obtenerRecientes(): List<BusquedaReciente> {
+         return listOf(
+             BusquedaReciente("MartínVI",   "LAS", "Esmeralda II", 187, 4, esFavorito = true),
+@@ -24,8 +32,8 @@ class BuscadorRepositoryRemoteImpl(
+         )
+     }
+ 
+-    override suspend fun buscarJugador(nombre: String, tag: String): Result<BusquedaReciente> {
+-        return try {
++    override suspend fun buscarJugador(nombre: String, tag: String): Result<BusquedaReciente> =
++        jugadores.obtenerOCargar(clave(nombre, tag)) { try {
+             val response = client.get(ApiConfig.Endpoints.jugador(nombre, tag))
+             if (response.status.isSuccess()) {
+                 val dto: JugadorResumenDto = response.body()
+@@ -40,8 +48,8 @@ class BuscadorRepositoryRemoteImpl(
+         }
+     }
+ 
+-    override suspend fun obtenerPerfilCompleto(nombre: String, tag: String): Result<Perfil> {
+-        return try {
++    override suspend fun obtenerPerfilCompleto(nombre: String, tag: String): Result<Perfil> =
++        perfiles.obtenerOCargar(clave(nombre, tag)) { try {
+             val response = client.get(ApiConfig.Endpoints.perfil(nombre, tag))
+             if (response.status.isSuccess()) {
+                 val dto: PerfilCompletoDto = response.body()
+@@ -56,8 +64,8 @@ class BuscadorRepositoryRemoteImpl(
+         }
+     }
+ 
+-    override suspend fun obtenerHistorial(nombre: String, tag: String, start: Int, count: Int): Result<List<ar.com.premates.domain.model.Partida>> {
+-        return try {
++    override suspend fun obtenerHistorial(nombre: String, tag: String, start: Int, count: Int): Result<List<ar.com.premates.domain.model.Partida>> =
++        historiales.obtenerOCargar(clave(nombre, tag, start, count)) { try {
+             val response = client.get(ApiConfig.Endpoints.historial(nombre, tag, start, count))
+             if (response.status.isSuccess()) {
+                 val dtoList: List<ar.com.premates.data.remote.dto.PartidaDto> = response.body()
+diff --git a/app/src/main/java/ar/com/premates/data/repository/DetallePartidaRepositoryRemoteImpl.kt b/app/src/main/java/ar/com/premates/data/repository/DetallePartidaRepositoryRemoteImpl.kt
+index 30c80d8..5b07e4c 100644
+--- a/app/src/main/java/ar/com/premates/data/repository/DetallePartidaRepositoryRemoteImpl.kt
++++ b/app/src/main/java/ar/com/premates/data/repository/DetallePartidaRepositoryRemoteImpl.kt
+@@ -1,5 +1,6 @@
+ package ar.com.premates.data.repository
+ 
++import ar.com.premates.data.local.CacheMemoria
+ import ar.com.premates.data.remote.ApiConfig
+ import ar.com.premates.data.remote.aErrorApp
+ import ar.com.premates.data.remote.dto.DetallePartidaDto
+@@ -12,11 +13,13 @@ import io.ktor.client.request.header
+ import io.ktor.http.isSuccess
+ 
+ class DetallePartidaRepositoryRemoteImpl(
+-    private val client: HttpClient
++    private val client: HttpClient,
++    // Una partida terminada no cambia: se guarda sin vencimiento mientras viva la app.
++    private val detalles: CacheMemoria<String, DetallePartida> = CacheMemoria(50, vigencia = null)
+ ) : DetallePartidaRepository {
+ 
+-    override suspend fun obtenerDetalle(partidaId: String, puuid: String?): Result<DetallePartida> {
+-        return try {
++    override suspend fun obtenerDetalle(partidaId: String, puuid: String?): Result<DetallePartida> =
++        detalles.obtenerOCargar("$partidaId|${puuid.orEmpty()}") { try {
+             val response = client.get(ApiConfig.Endpoints.detallePartida(partidaId)) {
+                 if (puuid != null) {
+                     header("X-Player-Puuid", puuid)
+-- 
+2.43.0
+
