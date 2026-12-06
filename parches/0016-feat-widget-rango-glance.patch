@@ -1,0 +1,1068 @@
+From 722e42ee2786075b175f32f482725513530b9e20 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 6 Dec 2026 14:34:45 +0000
+Subject: [PATCH] feat(widget): widget de rango en la pantalla de inicio con
+ Jetpack Glance
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Muestra el rango Solo/Duo, LP, winrate y las últimas 5 partidas del Riot ID
+del perfil. Se actualiza con WorkManager cada 30 min, al tocar el botón y al
+salir de la app; tocarlo abre Mi perfil.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QnWGto2xh1DjLZtvc1Ymmk
+---
+ app/build.gradle.kts                          |   4 +
+ app/src/main/AndroidManifest.xml              |  13 +
+ .../main/java/ar/com/premates/MainActivity.kt |  26 ++
+ .../ar/com/premates/PrematesApplication.kt    |   3 +-
+ .../java/ar/com/premates/di/WidgetModule.kt   |  13 +
+ .../com/premates/domain/model/ResumenRango.kt |  20 ++
+ .../repository/WidgetRangoRepository.kt       |  16 +
+ .../usecase/ObtenerResumenRangoUseCase.kt     |  55 ++++
+ .../widget/ActualizarRangoAction.kt           |  20 ++
+ .../widget/ActualizarWidgetRangoWorker.kt     |  44 +++
+ .../presentation/widget/RangoWidget.kt        | 279 ++++++++++++++++++
+ .../presentation/widget/RangoWidgetEstado.kt  | 115 ++++++++
+ .../widget/RangoWidgetReceiver.kt             |  36 +++
+ .../WidgetRangoRepositoryWorkManagerImpl.kt   |  45 +++
+ .../res/drawable/ic_widget_actualizar.xml     |  11 +
+ app/src/main/res/values/strings.xml           |   2 +
+ app/src/main/res/xml/rango_widget_info.xml    |  15 +
+ .../domain/ObtenerResumenRangoUseCaseTest.kt  | 105 +++++++
+ gradle/libs.versions.toml                     |   7 +
+ 19 files changed, 828 insertions(+), 1 deletion(-)
+ create mode 100644 app/src/main/java/ar/com/premates/di/WidgetModule.kt
+ create mode 100644 app/src/main/java/ar/com/premates/domain/model/ResumenRango.kt
+ create mode 100644 app/src/main/java/ar/com/premates/domain/repository/WidgetRangoRepository.kt
+ create mode 100644 app/src/main/java/ar/com/premates/domain/usecase/ObtenerResumenRangoUseCase.kt
+ create mode 100644 app/src/main/java/ar/com/premates/presentation/widget/ActualizarRangoAction.kt
+ create mode 100644 app/src/main/java/ar/com/premates/presentation/widget/ActualizarWidgetRangoWorker.kt
+ create mode 100644 app/src/main/java/ar/com/premates/presentation/widget/RangoWidget.kt
+ create mode 100644 app/src/main/java/ar/com/premates/presentation/widget/RangoWidgetEstado.kt
+ create mode 100644 app/src/main/java/ar/com/premates/presentation/widget/RangoWidgetReceiver.kt
+ create mode 100644 app/src/main/java/ar/com/premates/presentation/widget/WidgetRangoRepositoryWorkManagerImpl.kt
+ create mode 100644 app/src/main/res/drawable/ic_widget_actualizar.xml
+ create mode 100644 app/src/main/res/xml/rango_widget_info.xml
+ create mode 100644 app/src/test/java/ar/com/premates/domain/ObtenerResumenRangoUseCaseTest.kt
+
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 9f11398..c8e1961 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -86,6 +86,10 @@ dependencies {
+     // Escrituras de la presencia en segundo plano (HU-09)
+     implementation(libs.androidx.work.runtime.ktx)
+ 
++    // Widget de rango en la pantalla de inicio
++    implementation(libs.androidx.glance.appwidget)
++    implementation(libs.androidx.datastore.preferences)
++
+     // Compose
+     implementation(platform(libs.androidx.compose.bom))
+     implementation(libs.androidx.compose.ui)
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 879b9b3..706e5ec 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -53,6 +53,19 @@
+             </intent-filter>
+         </receiver>
+ 
++        <!-- Widget de rango en la pantalla de inicio (Jetpack Glance). -->
++        <receiver
++            android:name=".presentation.widget.RangoWidgetReceiver"
++            android:exported="true"
++            android:label="@string/widget_rango_nombre">
++            <intent-filter>
++                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
++            </intent-filter>
++            <meta-data
++                android:name="android.appwidget.provider"
++                android:resource="@xml/rango_widget_info" />
++        </receiver>
++
+         <!-- Avisos push de Firebase Cloud Messaging (base de HU-13 y HU-14). -->
+         <service
+             android:name=".data.push.PrematesMessagingService"
+diff --git a/app/src/main/java/ar/com/premates/MainActivity.kt b/app/src/main/java/ar/com/premates/MainActivity.kt
+index 49f1fe5..31dfa3e 100644
+--- a/app/src/main/java/ar/com/premates/MainActivity.kt
++++ b/app/src/main/java/ar/com/premates/MainActivity.kt
+@@ -41,16 +41,21 @@ import ar.com.premates.presentation.ui.theme.PrematesTheme
+ import ar.com.premates.data.repository.NotificacionesRepositoryImpl
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import org.koin.android.ext.android.inject
++import ar.com.premates.domain.repository.WidgetRangoRepository
+ 
+ class MainActivity : ComponentActivity() {
+ 
+     private val debeMostrarFlujoPermisos: DebeMostrarFlujoPermisosUseCase by inject()
+     private val marcarFlujoPermisosMostrado: MarcarFlujoPermisosMostradoUseCase by inject()
+     private val refrescarEstadoPermisos: RefrescarEstadoPermisosUseCase by inject()
++    private val widgetRango: WidgetRangoRepository by inject()
+ 
+     /** HU-14: uid del perfil a abrir al tocar un aviso de llegada. Espera al login si hace falta. */
+     private val perfilPendiente = MutableStateFlow<String?>(null)
+ 
++    /** Se tocó el widget de rango: abrir Mi perfil en cuanto haya sesión. */
++    private val abrirMiPerfilPendiente = MutableStateFlow(false)
++
+     override fun onNewIntent(intent: Intent) {
+         super.onNewIntent(intent)
+         leerPerfilDelAviso(intent)
+@@ -58,6 +63,13 @@ class MainActivity : ComponentActivity() {
+ 
+     private fun leerPerfilDelAviso(intent: Intent?) {
+         intent?.getStringExtra(NotificacionesRepositoryImpl.EXTRA_PERFIL_UID)?.let { perfilPendiente.value = it }
++        if (intent?.getBooleanExtra(EXTRA_ABRIR_MI_PERFIL, false) == true) abrirMiPerfilPendiente.value = true
++    }
++
++    override fun onStop() {
++        super.onStop()
++        // Al volver a la pantalla de inicio el widget muestra lo último (sesión, Riot ID, rango).
++        widgetRango.actualizarAhora()
+     }
+ 
+     override fun onResume() {
+@@ -359,11 +371,25 @@ class MainActivity : ComponentActivity() {
+                     perfilPendiente.value = null
+                     navController.navigate(PrematesRoute.PerfilComunidad.createRoute(uid))
+                 }
++
++                // Widget de rango: con la sesión iniciada y pasado el Splash, abre Mi perfil.
++                val abrirMiPerfil by abrirMiPerfilPendiente.collectAsStateWithLifecycle()
++                LaunchedEffect(abrirMiPerfil, currentRoute) {
++                    if (!abrirMiPerfil) return@LaunchedEffect
++                    if (currentRoute == null || currentRoute == PrematesRoute.Splash.route) return@LaunchedEffect
++                    abrirMiPerfilPendiente.value = false
++                    if (currentRoute != PrematesRoute.MiPerfil.route) navegar(PrematesRoute.MiPerfil.route)
++                }
+                 }
+             }
+             }
+         }
+     }
++
++    companion object {
++        /** Extra del intent con el que el widget de rango abre la app en Mi perfil. */
++        const val EXTRA_ABRIR_MI_PERFIL = "ar.com.premates.ABRIR_MI_PERFIL"
++    }
+ }
+ 
+ /** Rutas de la barra de navegación inferior: se cambian sin apilarse (ver `navegar`). */
+diff --git a/app/src/main/java/ar/com/premates/PrematesApplication.kt b/app/src/main/java/ar/com/premates/PrematesApplication.kt
+index 20b721e..80f3870 100644
+--- a/app/src/main/java/ar/com/premates/PrematesApplication.kt
++++ b/app/src/main/java/ar/com/premates/PrematesApplication.kt
+@@ -7,6 +7,7 @@ import coil.disk.DiskCache
+ import coil.memory.MemoryCache
+ import ar.com.premates.di.appModule
+ import ar.com.premates.di.zonaModule
++import ar.com.premates.di.widgetModule
+ import ar.com.premates.domain.repository.NotificacionesRepository
+ import ar.com.premates.domain.usecase.MonitorearZonasUseCase
+ import ar.com.premates.domain.usecase.ObservarLlegadasAZonaUseCase
+@@ -30,7 +31,7 @@ class PrematesApplication : Application(), ImageLoaderFactory {
+         startKoin {
+             androidLogger()
+             androidContext(this@PrematesApplication)
+-            modules(appModule, zonaModule)
++            modules(appModule, zonaModule, widgetModule)
+         }
+ 
+         // Avisos push (base de HU-13 y HU-14): canal y, en debug, el token en Logcat.
+diff --git a/app/src/main/java/ar/com/premates/di/WidgetModule.kt b/app/src/main/java/ar/com/premates/di/WidgetModule.kt
+new file mode 100644
+index 0000000..1ba4f49
+--- /dev/null
++++ b/app/src/main/java/ar/com/premates/di/WidgetModule.kt
+@@ -0,0 +1,13 @@
++package ar.com.premates.di
++
++import ar.com.premates.domain.repository.WidgetRangoRepository
++import ar.com.premates.domain.usecase.ObtenerResumenRangoUseCase
++import ar.com.premates.presentation.widget.WidgetRangoRepositoryWorkManagerImpl
++import org.koin.android.ext.koin.androidContext
++import org.koin.dsl.module
++
++/** Widget de rango en la pantalla de inicio (Jetpack Glance). */
++val widgetModule = module {
++    single<WidgetRangoRepository> { WidgetRangoRepositoryWorkManagerImpl(androidContext()) }
++    factory { ObtenerResumenRangoUseCase(get(), get(), get()) }
++}
+diff --git a/app/src/main/java/ar/com/premates/domain/model/ResumenRango.kt b/app/src/main/java/ar/com/premates/domain/model/ResumenRango.kt
+new file mode 100644
+index 0000000..46e61a0
+--- /dev/null
++++ b/app/src/main/java/ar/com/premates/domain/model/ResumenRango.kt
+@@ -0,0 +1,20 @@
++package ar.com.premates.domain.model
++
++/**
++ * Lo que muestra el widget de la pantalla de inicio: el rango en Solo/Duo del
++ * Riot ID que el usuario guardó en su perfil y cómo le fue en las últimas partidas.
++ */
++data class ResumenRango(
++    val riotId: String,
++    val rango: RangoCompetitivo,
++    /** Últimas partidas, de la más nueva a la más vieja: `true` es victoria. */
++    val ultimasPartidas: List<Boolean>
++)
++
++/** Los casos que el widget sabe dibujar. */
++sealed interface EstadoResumenRango {
++    data object SinSesion : EstadoResumenRango
++    data object SinRiotId : EstadoResumenRango
++    data class Datos(val resumen: ResumenRango) : EstadoResumenRango
++    data class Error(val mensaje: String) : EstadoResumenRango
++}
+diff --git a/app/src/main/java/ar/com/premates/domain/repository/WidgetRangoRepository.kt b/app/src/main/java/ar/com/premates/domain/repository/WidgetRangoRepository.kt
+new file mode 100644
+index 0000000..88c3ff4
+--- /dev/null
++++ b/app/src/main/java/ar/com/premates/domain/repository/WidgetRangoRepository.kt
+@@ -0,0 +1,16 @@
++package ar.com.premates.domain.repository
++
++/**
++ * Cuándo se refresca el widget de rango de la pantalla de inicio. La app no sabe
++ * cómo se dibuja: solo pide que se actualice.
++ */
++interface WidgetRangoRepository {
++    /** Actualización periódica mientras haya al menos un widget en la pantalla. */
++    fun programarActualizaciones()
++
++    /** Una actualización ya (o en cuanto haya red). */
++    fun actualizarAhora()
++
++    /** Se sacó el último widget: no hace falta seguir consultando. */
++    fun detenerActualizaciones()
++}
+diff --git a/app/src/main/java/ar/com/premates/domain/usecase/ObtenerResumenRangoUseCase.kt b/app/src/main/java/ar/com/premates/domain/usecase/ObtenerResumenRangoUseCase.kt
+new file mode 100644
+index 0000000..a1c3603
+--- /dev/null
++++ b/app/src/main/java/ar/com/premates/domain/usecase/ObtenerResumenRangoUseCase.kt
+@@ -0,0 +1,55 @@
++package ar.com.premates.domain.usecase
++
++import ar.com.premates.domain.model.ErrorApp
++import ar.com.premates.domain.model.EstadoResumenRango
++import ar.com.premates.domain.model.ResumenRango
++import ar.com.premates.domain.repository.BuscadorRepository
++import ar.com.premates.domain.repository.PerfilRepository
++import ar.com.premates.domain.repository.SesionRepository
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.async
++import kotlinx.coroutines.coroutineScope
++
++/**
++ * Arma el resumen del widget de rango: busca el Riot ID del usuario en su perfil de
++ * comunidad y pide en paralelo el rango y las últimas [cantidadPartidas] partidas.
++ * Si el historial falla, el widget igual muestra el rango (sin las partidas).
++ */
++class ObtenerResumenRangoUseCase(
++    private val sesion: SesionRepository,
++    private val perfiles: PerfilRepository,
++    private val buscador: BuscadorRepository,
++    private val cantidadPartidas: Int = 5
++) {
++    suspend operator fun invoke(): EstadoResumenRango {
++        val uid = try {
++            sesion.uidActual()
++        } catch (e: CancellationException) {
++            throw e
++        } catch (e: Exception) {
++            return e.aEstadoError()
++        } ?: return EstadoResumenRango.SinSesion
++
++        val usuario = perfiles.obtenerPerfil(uid).getOrElse { return it.aEstadoError() }
++        val riotId = usuario?.riotId?.trim()?.takeIf { '#' in it } ?: return EstadoResumenRango.SinRiotId
++        val nombre = riotId.substringBeforeLast('#')
++        val tag = riotId.substringAfterLast('#')
++
++        return coroutineScope {
++            val perfil = async { buscador.obtenerPerfilCompleto(nombre, tag) }
++            val historial = async { buscador.obtenerHistorial(nombre, tag, start = 0, count = cantidadPartidas) }
++            perfil.await().fold(
++                onSuccess = { datos ->
++                    val ultimas = historial.await().getOrDefault(emptyList())
++                        .take(cantidadPartidas)
++                        .map { it.resultado.equals("Victoria", ignoreCase = true) }
++                    EstadoResumenRango.Datos(ResumenRango(riotId, datos.rangoSolo, ultimas))
++                },
++                onFailure = { it.aEstadoError() }
++            )
++        }
++    }
++
++    private fun Throwable.aEstadoError() =
++        EstadoResumenRango.Error((this as? ErrorApp)?.mensaje ?: "No pudimos actualizar tu rango.")
++}
+diff --git a/app/src/main/java/ar/com/premates/presentation/widget/ActualizarRangoAction.kt b/app/src/main/java/ar/com/premates/presentation/widget/ActualizarRangoAction.kt
+new file mode 100644
+index 0000000..ef35f9b
+--- /dev/null
++++ b/app/src/main/java/ar/com/premates/presentation/widget/ActualizarRangoAction.kt
+@@ -0,0 +1,20 @@
++package ar.com.premates.presentation.widget
++
++import android.content.Context
++import androidx.glance.GlanceId
++import androidx.glance.action.ActionParameters
++import androidx.glance.appwidget.action.ActionCallback
++import ar.com.premates.domain.repository.WidgetRangoRepository
++import org.koin.core.component.KoinComponent
++import org.koin.core.component.inject
++
++/** Botón "actualizar" del widget: marca que está actualizando y pide los datos ya. */
++class ActualizarRangoAction : ActionCallback, KoinComponent {
++
++    private val widgetRango: WidgetRangoRepository by inject()
++
++    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
++        RangoWidgetEstado.modificar(context) { it.copy(actualizando = true) }
++        widgetRango.actualizarAhora()
++    }
++}
+diff --git a/app/src/main/java/ar/com/premates/presentation/widget/ActualizarWidgetRangoWorker.kt b/app/src/main/java/ar/com/premates/presentation/widget/ActualizarWidgetRangoWorker.kt
+new file mode 100644
+index 0000000..1c2e8ad
+--- /dev/null
++++ b/app/src/main/java/ar/com/premates/presentation/widget/ActualizarWidgetRangoWorker.kt
+@@ -0,0 +1,44 @@
++package ar.com.premates.presentation.widget
++
++import android.content.Context
++import android.util.Log
++import androidx.work.CoroutineWorker
++import androidx.work.WorkerParameters
++import ar.com.premates.domain.model.EstadoResumenRango
++import ar.com.premates.domain.usecase.ObtenerResumenRangoUseCase
++import org.koin.core.component.KoinComponent
++import org.koin.core.component.inject
++
++/**
++ * Trae el rango con el mismo repositorio que usa la app y lo publica en todos los
++ * widgets. Lo agenda [WidgetRangoRepositoryWorkManagerImpl]: cada 30 minutos, al
++ * tocar "actualizar" y al salir de la app.
++ */
++class ActualizarWidgetRangoWorker(
++    context: Context,
++    params: WorkerParameters
++) : CoroutineWorker(context, params), KoinComponent {
++
++    private val obtenerResumen: ObtenerResumenRangoUseCase by inject()
++
++    override suspend fun doWork(): Result {
++        // Sin widgets en la pantalla no hay nada que dibujar: no se consulta la red.
++        if (!RangoWidgetEstado.hayWidgets(applicationContext)) return Result.success()
++
++        val estado = obtenerResumen()
++        Log.i(TAG, "Widget de rango: ${estado::class.simpleName}")
++
++        if (estado is EstadoResumenRango.Error && runAttemptCount < MAX_REINTENTOS) {
++            // Deja de girar el botón, pero conserva los datos: WorkManager reintenta.
++            RangoWidgetEstado.modificar(applicationContext) { it.copy(actualizando = false) }
++            return Result.retry()
++        }
++        RangoWidgetEstado.publicar(applicationContext, estado)
++        return Result.success()
++    }
++
++    private companion object {
++        const val TAG = "PrematesWidget"
++        const val MAX_REINTENTOS = 2
++    }
++}
+diff --git a/app/src/main/java/ar/com/premates/presentation/widget/RangoWidget.kt b/app/src/main/java/ar/com/premates/presentation/widget/RangoWidget.kt
+new file mode 100644
+index 0000000..185169f
+--- /dev/null
++++ b/app/src/main/java/ar/com/premates/presentation/widget/RangoWidget.kt
+@@ -0,0 +1,279 @@
++package ar.com.premates.presentation.widget
++
++import android.content.Context
++import android.content.Intent
++import androidx.compose.runtime.Composable
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.unit.DpSize
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import androidx.datastore.preferences.core.Preferences
++import androidx.glance.ColorFilter
++import androidx.glance.GlanceId
++import androidx.glance.GlanceModifier
++import androidx.glance.Image
++import androidx.glance.ImageProvider
++import androidx.glance.LocalContext
++import androidx.glance.LocalSize
++import androidx.glance.action.clickable
++import androidx.glance.appwidget.GlanceAppWidget
++import androidx.glance.appwidget.LinearProgressIndicator
++import androidx.glance.appwidget.SizeMode
++import androidx.glance.appwidget.action.actionRunCallback
++import androidx.glance.appwidget.action.actionStartActivity
++import androidx.glance.appwidget.cornerRadius
++import androidx.glance.appwidget.provideContent
++import androidx.glance.background
++import androidx.glance.color.ColorProvider as colorDiaYNoche
++import androidx.glance.currentState
++import androidx.glance.layout.Alignment
++import androidx.glance.layout.Box
++import androidx.glance.layout.Column
++import androidx.glance.layout.Row
++import androidx.glance.layout.Spacer
++import androidx.glance.layout.fillMaxSize
++import androidx.glance.layout.fillMaxWidth
++import androidx.glance.layout.height
++import androidx.glance.layout.padding
++import androidx.glance.layout.size
++import androidx.glance.layout.width
++import androidx.glance.state.GlanceStateDefinition
++import androidx.glance.state.PreferencesGlanceStateDefinition
++import androidx.glance.text.FontWeight
++import androidx.glance.text.Text
++import androidx.glance.text.TextAlign
++import androidx.glance.text.TextStyle
++import androidx.glance.unit.ColorProvider
++import ar.com.premates.MainActivity
++import ar.com.premates.R
++import ar.com.premates.presentation.ui.components.RankTier
++
++/**
++ * Widget de la pantalla de inicio con el rango del usuario (Jetpack Glance).
++ *
++ * Glance traduce estos Composables a RemoteViews: el launcher los dibuja aunque la
++ * app esté cerrada. Los datos los trae [ActualizarWidgetRangoWorker] y quedan en el
++ * estado del widget; acá solo se leen.
++ */
++class RangoWidget : GlanceAppWidget() {
++
++    override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
++
++    /** Chico (2×1): rango y LP. Mediano: suma winrate y últimas partidas. */
++    override val sizeMode = SizeMode.Responsive(setOf(CHICO, MEDIANO))
++
++    override suspend fun provideGlance(context: Context, id: GlanceId) {
++        provideContent {
++            val ui = RangoWidgetEstado.leer(currentState<Preferences>())
++            RangoWidgetContenido(ui)
++        }
++    }
++
++    companion object {
++        val CHICO = DpSize(110.dp, 48.dp)
++        val MEDIANO = DpSize(180.dp, 110.dp)
++    }
++}
++
++// ── Colores del tema oscuro de Premates ──────────────────────────────────────
++private fun color(c: Color): ColorProvider = colorDiaYNoche(day = c, night = c)
++
++private val Fondo = color(Color(0xFF1A1A2E))
++private val Dorado = color(Color(0xFFC89B3C))
++private val Victoria = color(Color(0xFF5B8DD9))
++private val Derrota = color(Color(0xFF5A5A6E))
++private val Texto = color(Color(0xFFE6DEFF))
++private val TextoSecundario = color(Color(0xFF9A96A8))
++private val Pista = color(Color(0xFF2E2E48))
++
++/** Mismos colores que [ar.com.premates.presentation.ui.components.RankBadge]. */
++private fun colorTier(tier: String): ColorProvider = color(
++    when (RankTier.fromApiTier(tier)) {
++        RankTier.Hierro -> Color(0xFF6B6B6B)
++        RankTier.Bronce -> Color(0xFFA77056)
++        RankTier.Plata -> Color(0xFF9AA5B1)
++        RankTier.Oro -> Color(0xFFE0B34A)
++        RankTier.Platino -> Color(0xFF6DC7B8)
++        RankTier.Esmeralda -> Color(0xFF4FA870)
++        RankTier.Diamante -> Color(0xFF8FB4E8)
++        RankTier.Maestro -> Color(0xFFC77DDF)
++        RankTier.GM -> Color(0xFFE85454)
++        RankTier.Retador -> Color(0xFFF5D46B)
++        null -> Color(0xFF5A5A6E)
++    }
++)
++
++@Composable
++private fun RangoWidgetContenido(ui: RangoWidgetUi) {
++    val context = LocalContext.current
++    val esChico = LocalSize.current.height < RangoWidget.MEDIANO.height
++
++    Box(
++        modifier = GlanceModifier
++            .fillMaxSize()
++            .background(Fondo)
++            .cornerRadius(16.dp)
++            .padding(horizontal = 12.dp, vertical = 10.dp)
++            .clickable(actionStartActivity(intentAbrirPerfil(context))),
++        contentAlignment = Alignment.CenterStart
++    ) {
++        when (ui.tipo) {
++            RangoWidgetUi.Tipo.CARGANDO -> Mensaje("Cargando tu rango…", conBotonActualizar = false)
++            RangoWidgetUi.Tipo.SIN_SESION -> Mensaje("Iniciá sesión en Premates para ver tu rango.")
++            RangoWidgetUi.Tipo.SIN_RIOT_ID -> Mensaje("Cargá tu Riot ID en tu perfil para ver tu rango.")
++            RangoWidgetUi.Tipo.ERROR -> Mensaje(ui.error ?: "No pudimos actualizar tu rango.")
++            RangoWidgetUi.Tipo.DATOS -> if (esChico) RangoChico(ui) else RangoMediano(ui)
++        }
++    }
++}
++
++@Composable
++private fun Mensaje(texto: String, conBotonActualizar: Boolean = true) {
++    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
++        Text(
++            text = texto,
++            style = TextStyle(color = Texto, fontSize = 13.sp),
++            maxLines = 3,
++            modifier = GlanceModifier.defaultWeight()
++        )
++        if (conBotonActualizar) BotonActualizar(actualizando = false)
++    }
++}
++
++@Composable
++private fun RangoChico(ui: RangoWidgetUi) {
++    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
++        EmblemaTier(ui, tamanio = 32)
++        Spacer(GlanceModifier.width(8.dp))
++        Column(modifier = GlanceModifier.defaultWeight()) {
++            Text(
++                text = ui.rangoTexto,
++                style = TextStyle(color = Dorado, fontSize = 15.sp, fontWeight = FontWeight.Bold),
++                maxLines = 1
++            )
++            Text(
++                text = "${ui.lp} LP · ${ui.porcentajeVictorias}% WR",
++                style = TextStyle(color = TextoSecundario, fontSize = 12.sp),
++                maxLines = 1
++            )
++        }
++    }
++}
++
++@Composable
++private fun RangoMediano(ui: RangoWidgetUi) {
++    Column(modifier = GlanceModifier.fillMaxSize()) {
++        // Encabezado: Riot ID y botón de actualizar
++        Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
++            Text(
++                text = ui.riotId,
++                style = TextStyle(color = TextoSecundario, fontSize = 12.sp),
++                maxLines = 1,
++                modifier = GlanceModifier.defaultWeight()
++            )
++            BotonActualizar(ui.actualizando)
++        }
++        Spacer(GlanceModifier.height(6.dp))
++
++        // Rango, LP y barra de progreso hacia la próxima división
++        Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
++            EmblemaTier(ui, tamanio = 40)
++            Spacer(GlanceModifier.width(10.dp))
++            Column(modifier = GlanceModifier.defaultWeight()) {
++                Text(
++                    text = ui.rangoTexto,
++                    style = TextStyle(color = Dorado, fontSize = 18.sp, fontWeight = FontWeight.Bold),
++                    maxLines = 1
++                )
++                Text(
++                    text = "${ui.lp} LP · ${ui.porcentajeVictorias}% WR (${ui.victorias}V ${ui.derrotas}D)",
++                    style = TextStyle(color = Texto, fontSize = 12.sp),
++                    maxLines = 1
++                )
++                Spacer(GlanceModifier.height(4.dp))
++                LinearProgressIndicator(
++                    progress = (ui.lp / 100f).coerceIn(0f, 1f),
++                    modifier = GlanceModifier.fillMaxWidth().height(4.dp),
++                    color = Dorado,
++                    backgroundColor = Pista
++                )
++            }
++        }
++        Spacer(GlanceModifier.defaultWeight())
++
++        // Últimas partidas: azul victoria, gris derrota
++        Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
++            if (ui.ultimas.isEmpty()) {
++                Text("Sin partidas recientes", style = TextStyle(color = TextoSecundario, fontSize = 11.sp))
++            } else {
++                ui.ultimas.forEachIndexed { i, gano ->
++                    if (i > 0) Spacer(GlanceModifier.width(4.dp))
++                    ResultadoPartida(gano)
++                }
++            }
++            Spacer(GlanceModifier.defaultWeight())
++            Text(
++                text = if (ui.error != null) "Sin actualizar · ${ui.actualizado}" else ui.actualizado,
++                style = TextStyle(color = TextoSecundario, fontSize = 10.sp),
++                maxLines = 1
++            )
++        }
++    }
++}
++
++/** Círculo del color del tier con su inicial (el launcher no carga URLs). */
++@Composable
++private fun EmblemaTier(ui: RangoWidgetUi, tamanio: Int) {
++    Box(
++        modifier = GlanceModifier
++            .size(tamanio.dp)
++            .background(colorTier(ui.tier))
++            .cornerRadius((tamanio / 2).dp),
++        contentAlignment = Alignment.Center
++    ) {
++        Text(
++            text = ui.rangoTexto.take(1),
++            style = TextStyle(
++                color = Fondo,
++                fontSize = (tamanio * 0.45f).sp,
++                fontWeight = FontWeight.Bold,
++                textAlign = TextAlign.Center
++            )
++        )
++    }
++}
++
++@Composable
++private fun ResultadoPartida(gano: Boolean) {
++    Box(
++        modifier = GlanceModifier
++            .size(20.dp)
++            .background(if (gano) Victoria else Derrota)
++            .cornerRadius(4.dp),
++        contentAlignment = Alignment.Center
++    ) {
++        Text(
++            text = if (gano) "V" else "D",
++            style = TextStyle(color = Texto, fontSize = 10.sp, fontWeight = FontWeight.Bold)
++        )
++    }
++}
++
++@Composable
++private fun BotonActualizar(actualizando: Boolean) {
++    Image(
++        provider = ImageProvider(R.drawable.ic_widget_actualizar),
++        contentDescription = if (actualizando) "Actualizando" else "Actualizar",
++        colorFilter = ColorFilter.tint(if (actualizando) TextoSecundario else Dorado),
++        modifier = GlanceModifier
++            .size(28.dp)
++            .padding(4.dp)
++            .clickable(actionRunCallback<ActualizarRangoAction>())
++    )
++}
++
++/** Abre la app en Mi perfil (si no hay sesión, la app muestra el login). */
++private fun intentAbrirPerfil(context: Context): Intent =
++    Intent(context, MainActivity::class.java)
++        .putExtra(MainActivity.EXTRA_ABRIR_MI_PERFIL, true)
++        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+diff --git a/app/src/main/java/ar/com/premates/presentation/widget/RangoWidgetEstado.kt b/app/src/main/java/ar/com/premates/presentation/widget/RangoWidgetEstado.kt
+new file mode 100644
+index 0000000..ce964a9
+--- /dev/null
++++ b/app/src/main/java/ar/com/premates/presentation/widget/RangoWidgetEstado.kt
+@@ -0,0 +1,115 @@
++package ar.com.premates.presentation.widget
++
++import android.content.Context
++import androidx.datastore.preferences.core.Preferences
++import androidx.datastore.preferences.core.stringPreferencesKey
++import androidx.glance.appwidget.GlanceAppWidgetManager
++import androidx.glance.appwidget.state.updateAppWidgetState
++import ar.com.premates.domain.model.EstadoResumenRango
++import ar.com.premates.presentation.ui.components.RankTier
++import kotlinx.serialization.Serializable
++import kotlinx.serialization.encodeToString
++import kotlinx.serialization.json.Json
++import java.text.SimpleDateFormat
++import java.util.Date
++import java.util.Locale
++
++/**
++ * Lo que dibuja el widget, ya listo para mostrar. Se guarda como JSON en el estado
++ * de Glance (DataStore de Preferences, uno por widget), así sobrevive a que Android
++ * mate el proceso y el widget no vuelve a consultar la red para dibujarse.
++ */
++@Serializable
++data class RangoWidgetUi(
++    val tipo: Tipo = Tipo.CARGANDO,
++    val riotId: String = "",
++    /** Tier de la API (`GOLD`, `UNRANKED`…), para el color del emblema. */
++    val tier: String = "",
++    /** "Oro II", "Maestro", "Sin clasificar". */
++    val rangoTexto: String = "",
++    val lp: Int = 0,
++    val victorias: Int = 0,
++    val derrotas: Int = 0,
++    val porcentajeVictorias: Int = 0,
++    /** Últimas partidas, de la más nueva a la más vieja: `true` es victoria. */
++    val ultimas: List<Boolean> = emptyList(),
++    /** Hora de la última actualización buena, "14:35". */
++    val actualizado: String = "",
++    /** Si la última consulta falló: se muestra junto a los datos viejos. */
++    val error: String? = null,
++    val actualizando: Boolean = false
++) {
++    enum class Tipo { CARGANDO, SIN_SESION, SIN_RIOT_ID, DATOS, ERROR }
++
++    val tieneDatos: Boolean get() = tipo == Tipo.DATOS
++}
++
++internal object RangoWidgetEstado {
++
++    private val CLAVE = stringPreferencesKey("rango_widget_ui")
++    private val json = Json { ignoreUnknownKeys = true }
++
++    fun leer(prefs: Preferences): RangoWidgetUi =
++        prefs[CLAVE]?.let { runCatching { json.decodeFromString<RangoWidgetUi>(it) }.getOrNull() }
++            ?: RangoWidgetUi()
++
++    /** True si hay al menos un widget de rango en la pantalla de inicio. */
++    suspend fun hayWidgets(context: Context): Boolean =
++        GlanceAppWidgetManager(context).getGlanceIds(RangoWidget::class.java).isNotEmpty()
++
++    /** Aplica [cambio] al estado de cada widget y los vuelve a dibujar. */
++    suspend fun modificar(context: Context, cambio: (RangoWidgetUi) -> RangoWidgetUi) {
++        val widget = RangoWidget()
++        GlanceAppWidgetManager(context).getGlanceIds(RangoWidget::class.java).forEach { id ->
++            updateAppWidgetState(context, id) { prefs ->
++                prefs[CLAVE] = json.encodeToString(cambio(leer(prefs)))
++            }
++            widget.update(context, id)
++        }
++    }
++
++    /** Publica el resultado de una consulta. Un error no borra los últimos datos buenos. */
++    suspend fun publicar(context: Context, estado: EstadoResumenRango, ahora: Date = Date()) =
++        modificar(context) { anterior -> anterior.con(estado, ahora) }
++}
++
++/** Mezcla el resultado nuevo con lo que ya mostraba el widget. */
++internal fun RangoWidgetUi.con(estado: EstadoResumenRango, ahora: Date): RangoWidgetUi = when (estado) {
++    EstadoResumenRango.SinSesion -> RangoWidgetUi(tipo = RangoWidgetUi.Tipo.SIN_SESION)
++    EstadoResumenRango.SinRiotId -> RangoWidgetUi(tipo = RangoWidgetUi.Tipo.SIN_RIOT_ID)
++    is EstadoResumenRango.Error ->
++        if (tieneDatos) copy(error = estado.mensaje, actualizando = false)
++        else RangoWidgetUi(tipo = RangoWidgetUi.Tipo.ERROR, error = estado.mensaje)
++    is EstadoResumenRango.Datos -> with(estado.resumen) {
++        RangoWidgetUi(
++            tipo = RangoWidgetUi.Tipo.DATOS,
++            riotId = riotId,
++            tier = rango.tier,
++            rangoTexto = textoRango(rango.tier, rango.division),
++            lp = rango.lp,
++            victorias = rango.victorias,
++            derrotas = rango.derrotas,
++            porcentajeVictorias = rango.porcentajeVictorias,
++            ultimas = ultimasPartidas,
++            actualizado = SimpleDateFormat("HH:mm", Locale.getDefault()).format(ahora)
++        )
++    }
++}
++
++/** "GOLD" + "II" → "Oro II". Los tiers sin divisiones (Maestro y arriba) van solos. */
++internal fun textoRango(tier: String, division: String): String {
++    val nombre = when (RankTier.fromApiTier(tier)) {
++        RankTier.Hierro -> "Hierro"
++        RankTier.Bronce -> "Bronce"
++        RankTier.Plata -> "Plata"
++        RankTier.Oro -> "Oro"
++        RankTier.Platino -> "Platino"
++        RankTier.Esmeralda -> "Esmeralda"
++        RankTier.Diamante -> "Diamante"
++        RankTier.Maestro -> return "Maestro"
++        RankTier.GM -> return "Gran Maestro"
++        RankTier.Retador -> return "Retador"
++        null -> return "Sin clasificar"
++    }
++    return if (division.isBlank()) nombre else "$nombre $division"
++}
+diff --git a/app/src/main/java/ar/com/premates/presentation/widget/RangoWidgetReceiver.kt b/app/src/main/java/ar/com/premates/presentation/widget/RangoWidgetReceiver.kt
+new file mode 100644
+index 0000000..9fe8fce
+--- /dev/null
++++ b/app/src/main/java/ar/com/premates/presentation/widget/RangoWidgetReceiver.kt
+@@ -0,0 +1,36 @@
++package ar.com.premates.presentation.widget
++
++import android.appwidget.AppWidgetManager
++import android.content.Context
++import androidx.glance.appwidget.GlanceAppWidget
++import androidx.glance.appwidget.GlanceAppWidgetReceiver
++import ar.com.premates.domain.repository.WidgetRangoRepository
++import org.koin.core.component.KoinComponent
++import org.koin.core.component.inject
++
++/**
++ * Lo que el launcher conoce del widget (declarado en el manifest). Al poner el
++ * primero arranca la actualización periódica; al sacar el último, la detiene.
++ */
++class RangoWidgetReceiver : GlanceAppWidgetReceiver(), KoinComponent {
++
++    override val glanceAppWidget: GlanceAppWidget = RangoWidget()
++
++    private val widgetRango: WidgetRangoRepository by inject()
++
++    override fun onEnabled(context: Context) {
++        super.onEnabled(context)
++        widgetRango.programarActualizaciones()
++    }
++
++    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
++        super.onUpdate(context, appWidgetManager, appWidgetIds)
++        // Un widget recién puesto se llena enseguida, sin esperar al período.
++        widgetRango.actualizarAhora()
++    }
++
++    override fun onDisabled(context: Context) {
++        super.onDisabled(context)
++        widgetRango.detenerActualizaciones()
++    }
++}
+diff --git a/app/src/main/java/ar/com/premates/presentation/widget/WidgetRangoRepositoryWorkManagerImpl.kt b/app/src/main/java/ar/com/premates/presentation/widget/WidgetRangoRepositoryWorkManagerImpl.kt
+new file mode 100644
+index 0000000..07ba59d
+--- /dev/null
++++ b/app/src/main/java/ar/com/premates/presentation/widget/WidgetRangoRepositoryWorkManagerImpl.kt
+@@ -0,0 +1,45 @@
++package ar.com.premates.presentation.widget
++
++import android.content.Context
++import androidx.work.Constraints
++import androidx.work.ExistingPeriodicWorkPolicy
++import androidx.work.ExistingWorkPolicy
++import androidx.work.NetworkType
++import androidx.work.OneTimeWorkRequestBuilder
++import androidx.work.PeriodicWorkRequestBuilder
++import androidx.work.WorkManager
++import ar.com.premates.domain.repository.WidgetRangoRepository
++import java.util.concurrent.TimeUnit
++
++/** Agenda [ActualizarWidgetRangoWorker] con WorkManager, siempre con red. */
++class WidgetRangoRepositoryWorkManagerImpl(context: Context) : WidgetRangoRepository {
++
++    private val workManager = WorkManager.getInstance(context)
++    private val conRed = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
++
++    override fun programarActualizaciones() {
++        val periodica = PeriodicWorkRequestBuilder<ActualizarWidgetRangoWorker>(PERIODO_MINUTOS, TimeUnit.MINUTES)
++            .setConstraints(conRed)
++            .build()
++        workManager.enqueueUniquePeriodicWork(TRABAJO_PERIODICO, ExistingPeriodicWorkPolicy.KEEP, periodica)
++    }
++
++    override fun actualizarAhora() {
++        val unaVez = OneTimeWorkRequestBuilder<ActualizarWidgetRangoWorker>()
++            .setConstraints(conRed)
++            .build()
++        // REPLACE: si ya había una pendiente, alcanza con la más nueva.
++        workManager.enqueueUniqueWork(TRABAJO_AHORA, ExistingWorkPolicy.REPLACE, unaVez)
++    }
++
++    override fun detenerActualizaciones() {
++        workManager.cancelUniqueWork(TRABAJO_PERIODICO)
++        workManager.cancelUniqueWork(TRABAJO_AHORA)
++    }
++
++    private companion object {
++        const val TRABAJO_PERIODICO = "widget_rango_periodico"
++        const val TRABAJO_AHORA = "widget_rango_ahora"
++        const val PERIODO_MINUTOS = 30L
++    }
++}
+diff --git a/app/src/main/res/drawable/ic_widget_actualizar.xml b/app/src/main/res/drawable/ic_widget_actualizar.xml
+new file mode 100644
+index 0000000..da594b4
+--- /dev/null
++++ b/app/src/main/res/drawable/ic_widget_actualizar.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Ícono "refresh" de Material para el botón del widget de rango. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M17.65,6.35C16.2,4.9 14.21,4 12,4c-4.42,0 -7.99,3.58 -7.99,8s3.57,8 7.99,8c3.73,0 6.84,-2.55 7.73,-6h-2.08c-0.82,2.33 -3.04,4 -5.65,4 -3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6c1.66,0 3.14,0.69 4.22,1.78L13,11h7V4l-2.35,2.35z" />
++</vector>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 91aab53..8fc611a 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -2,4 +2,6 @@
+     <string name="app_name">premates</string>
+     <!-- TODO: Remove or change this placeholder text -->
+     <string name="hello_blank_fragment">Hello blank fragment</string>
++    <string name="widget_rango_nombre">Mi rango</string>
++    <string name="widget_rango_descripcion">Tu rango, LP, winrate y últimas partidas de Solo/Duo.</string>
+ </resources>
+\ No newline at end of file
+diff --git a/app/src/main/res/xml/rango_widget_info.xml b/app/src/main/res/xml/rango_widget_info.xml
+new file mode 100644
+index 0000000..a4e48ad
+--- /dev/null
++++ b/app/src/main/res/xml/rango_widget_info.xml
+@@ -0,0 +1,15 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Metadatos que pide el launcher (no es un layout: la UI está en RangoWidget, con Glance).
++     updatePeriodMillis en 0: las actualizaciones las agenda WorkManager. -->
++<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
++    android:description="@string/widget_rango_descripcion"
++    android:initialLayout="@layout/glance_default_loading_layout"
++    android:minWidth="180dp"
++    android:minHeight="110dp"
++    android:minResizeWidth="110dp"
++    android:minResizeHeight="48dp"
++    android:targetCellWidth="3"
++    android:targetCellHeight="2"
++    android:resizeMode="horizontal|vertical"
++    android:updatePeriodMillis="0"
++    android:widgetCategory="home_screen" />
+diff --git a/app/src/test/java/ar/com/premates/domain/ObtenerResumenRangoUseCaseTest.kt b/app/src/test/java/ar/com/premates/domain/ObtenerResumenRangoUseCaseTest.kt
+new file mode 100644
+index 0000000..13da886
+--- /dev/null
++++ b/app/src/test/java/ar/com/premates/domain/ObtenerResumenRangoUseCaseTest.kt
+@@ -0,0 +1,105 @@
++package ar.com.premates.domain
++
++import ar.com.premates.domain.model.BusquedaReciente
++import ar.com.premates.domain.model.ErrorApp
++import ar.com.premates.domain.model.EstadoResumenRango
++import ar.com.premates.domain.model.Partida
++import ar.com.premates.domain.model.Perfil
++import ar.com.premates.domain.model.RangoCompetitivo
++import ar.com.premates.domain.model.UsuarioPerfil
++import ar.com.premates.domain.repository.BuscadorRepository
++import ar.com.premates.domain.repository.PerfilRepository
++import ar.com.premates.domain.repository.SesionRepository
++import ar.com.premates.domain.usecase.ObtenerResumenRangoUseCase
++import ar.com.premates.presentation.widget.RangoWidgetUi
++import ar.com.premates.presentation.widget.con
++import ar.com.premates.presentation.widget.textoRango
++import kotlinx.coroutines.test.runTest
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Test
++import java.util.Date
++
++class ObtenerResumenRangoUseCaseTest {
++
++    private var uid: String? = "u1"
++    private var usuario: UsuarioPerfil? = UsuarioPerfil(uid = "u1", riotId = "Faker Arg#LAS")
++    private var perfilRiot: Result<Perfil> = Result.success(perfil())
++    private var historial: Result<List<Partida>> = Result.success(
++        listOf(partida("Victoria"), partida("Derrota"), partida("Victoria"))
++    )
++    private var consultado: Pair<String, String>? = null
++
++    private val sesion = object : SesionRepository {
++        override suspend fun uidActual() = uid
++    }
++    private val perfiles = object : PerfilRepository {
++        override suspend fun obtenerPerfil(uid: String) = Result.success(usuario)
++        override suspend fun guardarPerfil(perfil: UsuarioPerfil): Result<Unit> = error("unused")
++        override suspend fun marcarRiotVerificado(uid: String, riotId: String, puuid: String): Result<Unit> = error("unused")
++    }
++    private val buscador = object : BuscadorRepository {
++        override suspend fun obtenerRecientes() = emptyList<BusquedaReciente>()
++        override suspend fun buscarJugador(nombre: String, tag: String): Result<BusquedaReciente> = error("unused")
++        override suspend fun obtenerPerfilCompleto(nombre: String, tag: String): Result<Perfil> {
++            consultado = nombre to tag
++            return perfilRiot
++        }
++        override suspend fun obtenerHistorial(nombre: String, tag: String, start: Int, count: Int) = historial
++    }
++    private val obtener = ObtenerResumenRangoUseCase(sesion, perfiles, buscador)
++
++    @Test fun sinSesionNoConsultaRiot() = runTest {
++        uid = null
++        assertEquals(EstadoResumenRango.SinSesion, obtener())
++        assertNull(consultado)
++    }
++
++    @Test fun sinRiotIdPideCargarlo() = runTest {
++        usuario = UsuarioPerfil(uid = "u1", riotId = "")
++        assertEquals(EstadoResumenRango.SinRiotId, obtener())
++    }
++
++    @Test fun conDatosArmaRangoYUltimasPartidas() = runTest {
++        val estado = obtener() as EstadoResumenRango.Datos
++        assertEquals("Faker Arg" to "LAS", consultado)
++        assertEquals("GOLD", estado.resumen.rango.tier)
++        assertEquals(listOf(true, false, true), estado.resumen.ultimasPartidas)
++    }
++
++    @Test fun siFallaElHistorialIgualMuestraElRango() = runTest {
++        historial = Result.failure(ErrorApp.SinConexion())
++        val estado = obtener() as EstadoResumenRango.Datos
++        assertEquals(emptyList<Boolean>(), estado.resumen.ultimasPartidas)
++    }
++
++    @Test fun siFallaElPerfilDevuelveElMensajeGenerico() = runTest {
++        perfilRiot = Result.failure(ErrorApp.SinConexion())
++        assertEquals(EstadoResumenRango.Error(ErrorApp.SinConexion().mensaje), obtener())
++    }
++
++    @Test fun unErrorNoBorraLosUltimosDatosDelWidget() = runTest {
++        val conDatos = RangoWidgetUi().con(obtener(), Date())
++        val conError = conDatos.con(EstadoResumenRango.Error("sin red"), Date())
++        assertEquals(RangoWidgetUi.Tipo.DATOS, conError.tipo)
++        assertEquals("Oro II", conError.rangoTexto)
++        assertEquals("sin red", conError.error)
++    }
++
++    @Test fun textoDelRango() {
++        assertEquals("Oro II", textoRango("GOLD", "II"))
++        assertEquals("Maestro", textoRango("MASTER", "I"))
++        assertEquals("Sin clasificar", textoRango("UNRANKED", ""))
++    }
++
++    private fun perfil() = Perfil(
++        nombre = "Faker Arg", tag = "LAS", nivel = 300, iconoPerfil = "",
++        rangoSolo = RangoCompetitivo("GOLD", "II", 45, 31, 19, ""),
++        campeones = emptyList()
++    )
++
++    private fun partida(resultado: String) = Partida(
++        matchId = "m", puuid = "p", campeon = "Ahri", resultado = resultado,
++        kills = 1, muertes = 1, asistencias = 1, duracionMinutos = 30
++    )
++}
+diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
+index 0dafa73..8e4d8ce 100644
+--- a/gradle/libs.versions.toml
++++ b/gradle/libs.versions.toml
+@@ -18,6 +18,9 @@ coroutines = "1.9.0"
+ playServicesLocation = "21.4.0"
+ playServicesAuth = "21.3.0"
+ workManager = "2.12.0"
++# Widget de la pantalla de inicio (Jetpack Glance)
++glance = "1.2.0"
++datastore = "1.2.1"
+ # 0.14.0 es la última compilada con Kotlin 2.3 (desde la 0.15 pide Kotlin 2.4).
+ maplibreCompose = "0.14.0"
+ 
+@@ -59,6 +62,10 @@ firebase-firestore = { module = "com.google.firebase:firebase-firestore" }
+ firebase-messaging = { module = "com.google.firebase:firebase-messaging" }
+ androidx-work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "workManager" }
+ 
++# Glance (widget de rango)
++androidx-glance-appwidget = { module = "androidx.glance:glance-appwidget", version.ref = "glance" }
++androidx-datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
++
+ # Ktor & Serialization
+ ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
+ ktor-client-android = { module = "io.ktor:ktor-client-android", version.ref = "ktor" }
+-- 
+2.43.0
+
