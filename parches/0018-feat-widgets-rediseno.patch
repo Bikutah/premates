@@ -1,0 +1,2174 @@
+From 387a8b33c64c3560956e36343e482c4aee7153b9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 6 Dec 2026 23:35:06 +0000
+Subject: [PATCH] =?UTF-8?q?feat(widget):=20redise=C3=B1o=20de=20los=20widg?=
+ =?UTF-8?q?ets=20con=20m=C3=A1s=20estilo=20e=20informaci=C3=B3n?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- Fondo con degradé y borde dorado (azul en Mi zona cuando estás adentro).
+- Mi rango: emblema real, ícono y nivel de invocador, KDA y campeón de las
+  últimas partidas y el main con su maestría en el tamaño grande.
+- Buscar invocador: marca, barra con región y vistos con rango y nivel.
+- Mi zona: quiénes están (con verificado), cuántos y lista de zonas si estás afuera.
+- Las imágenes se bajan con Coil en el worker y se guardan recortadas.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QnWGto2xh1DjLZtvc1Ymmk
+---
+ .../java/ar/com/premates/di/WidgetModule.kt   |   4 +-
+ .../com/premates/domain/model/ResumenRango.kt |  26 +-
+ .../com/premates/domain/model/ResumenZona.kt  |  13 +-
+ .../premates/domain/model/VistoReciente.kt    |  12 +
+ .../usecase/ObtenerResumenRangoUseCase.kt     |  28 +-
+ .../usecase/ObtenerResumenZonaUseCase.kt      |  25 +-
+ .../usecase/ObtenerVistosRecientesUseCase.kt  |  29 ++
+ .../widget/ActualizarWidgetsWorker.kt         |   6 +-
+ .../presentation/widget/BuscarWidget.kt       | 233 ++++++++----
+ .../presentation/widget/ImagenesWidget.kt     |  52 +++
+ .../presentation/widget/RangoWidget.kt        | 331 ++++++++++++------
+ .../presentation/widget/RangoWidgetEstado.kt  |  85 ++++-
+ .../presentation/widget/WidgetEstilo.kt       | 111 +++++-
+ .../presentation/widget/ZonaWidget.kt         | 228 +++++++++---
+ .../main/res/drawable/ic_widget_ubicacion.xml |  11 +
+ .../res/drawable/ic_widget_verificado.xml     |  11 +
+ app/src/main/res/drawable/widget_busqueda.xml |   7 +
+ app/src/main/res/drawable/widget_circulo.xml  |   5 +
+ app/src/main/res/drawable/widget_cuadro.xml   |   6 +
+ app/src/main/res/drawable/widget_fondo.xml    |  12 +
+ .../main/res/drawable/widget_fondo_zona.xml   |  12 +
+ app/src/main/res/drawable/widget_main.xml     |   7 +
+ app/src/main/res/drawable/widget_pastilla.xml |   6 +
+ app/src/main/res/drawable/widget_tarjeta.xml  |   6 +
+ app/src/main/res/xml/buscar_widget_info.xml   |   4 +-
+ app/src/main/res/xml/rango_widget_info.xml    |   8 +-
+ app/src/main/res/xml/zona_widget_info.xml     |   6 +-
+ .../domain/ObtenerResumenRangoUseCaseTest.kt  |  30 +-
+ .../domain/ObtenerResumenZonaUseCaseTest.kt   |  48 ++-
+ .../ObtenerVistosRecientesUseCaseTest.kt      |  39 +++
+ 30 files changed, 1120 insertions(+), 281 deletions(-)
+ create mode 100644 app/src/main/java/ar/com/premates/domain/model/VistoReciente.kt
+ create mode 100644 app/src/main/java/ar/com/premates/domain/usecase/ObtenerVistosRecientesUseCase.kt
+ create mode 100644 app/src/main/java/ar/com/premates/presentation/widget/ImagenesWidget.kt
+ create mode 100644 app/src/main/res/drawable/ic_widget_ubicacion.xml
+ create mode 100644 app/src/main/res/drawable/ic_widget_verificado.xml
+ create mode 100644 app/src/main/res/drawable/widget_busqueda.xml
+ create mode 100644 app/src/main/res/drawable/widget_circulo.xml
+ create mode 100644 app/src/main/res/drawable/widget_cuadro.xml
+ create mode 100644 app/src/main/res/drawable/widget_fondo.xml
+ create mode 100644 app/src/main/res/drawable/widget_fondo_zona.xml
+ create mode 100644 app/src/main/res/drawable/widget_main.xml
+ create mode 100644 app/src/main/res/drawable/widget_pastilla.xml
+ create mode 100644 app/src/main/res/drawable/widget_tarjeta.xml
+ create mode 100644 app/src/test/java/ar/com/premates/domain/ObtenerVistosRecientesUseCaseTest.kt
+
+diff --git a/app/src/main/java/ar/com/premates/di/WidgetModule.kt b/app/src/main/java/ar/com/premates/di/WidgetModule.kt
+index 57f472f..a8abbd6 100644
+--- a/app/src/main/java/ar/com/premates/di/WidgetModule.kt
++++ b/app/src/main/java/ar/com/premates/di/WidgetModule.kt
+@@ -5,6 +5,7 @@ import ar.com.premates.domain.repository.VistosRecientesRepository
+ import ar.com.premates.domain.repository.WidgetsRepository
+ import ar.com.premates.domain.usecase.ObtenerResumenRangoUseCase
+ import ar.com.premates.domain.usecase.ObtenerResumenZonaUseCase
++import ar.com.premates.domain.usecase.ObtenerVistosRecientesUseCase
+ import ar.com.premates.presentation.widget.WidgetsRepositoryWorkManagerImpl
+ import org.koin.android.ext.koin.androidContext
+ import org.koin.dsl.module
+@@ -14,5 +15,6 @@ val widgetModule = module {
+     single<WidgetsRepository> { WidgetsRepositoryWorkManagerImpl(androidContext()) }
+     single<VistosRecientesRepository> { VistosRecientesRepositoryLocalImpl(androidContext()) }
+     factory { ObtenerResumenRangoUseCase(get(), get(), get()) }
+-    factory { ObtenerResumenZonaUseCase(get(), get(), get()) }
++    factory { ObtenerResumenZonaUseCase(get(), get(), get(), get()) }
++    factory { ObtenerVistosRecientesUseCase(get(), get()) }
+ }
+diff --git a/app/src/main/java/ar/com/premates/domain/model/ResumenRango.kt b/app/src/main/java/ar/com/premates/domain/model/ResumenRango.kt
+index 46e61a0..d141fdc 100644
+--- a/app/src/main/java/ar/com/premates/domain/model/ResumenRango.kt
++++ b/app/src/main/java/ar/com/premates/domain/model/ResumenRango.kt
+@@ -1,16 +1,34 @@
+ package ar.com.premates.domain.model
+ 
+ /**
+- * Lo que muestra el widget de la pantalla de inicio: el rango en Solo/Duo del
+- * Riot ID que el usuario guardó en su perfil y cómo le fue en las últimas partidas.
++ * Lo que muestra el widget de rango: el rango en Solo/Duo del Riot ID que el usuario
++ * guardó en su perfil, su ícono y nivel, cómo le fue en las últimas partidas y su main.
+  */
+ data class ResumenRango(
+     val riotId: String,
++    val nivel: Int,
++    val iconoPerfilUrl: String,
+     val rango: RangoCompetitivo,
+-    /** Últimas partidas, de la más nueva a la más vieja: `true` es victoria. */
+-    val ultimasPartidas: List<Boolean>
++    /** Últimas partidas, de la más nueva a la más vieja. */
++    val ultimasPartidas: List<PartidaResumen>,
++    /** Campeón con más maestría, si la API lo informa. */
++    val main: CampeonMain?
+ )
+ 
++/** Una partida reciente, con lo justo para el widget. */
++data class PartidaResumen(
++    val campeon: String,
++    val iconoUrl: String?,
++    val gano: Boolean,
++    val kills: Int,
++    val muertes: Int,
++    val asistencias: Int,
++    /** Texto que arma la API: "hace 2 h", "ayer". */
++    val cuando: String
++) {
++    val kda: String get() = "$kills/$muertes/$asistencias"
++}
++
+ /** Los casos que el widget sabe dibujar. */
+ sealed interface EstadoResumenRango {
+     data object SinSesion : EstadoResumenRango
+diff --git a/app/src/main/java/ar/com/premates/domain/model/ResumenZona.kt b/app/src/main/java/ar/com/premates/domain/model/ResumenZona.kt
+index c74cd9d..8119179 100644
+--- a/app/src/main/java/ar/com/premates/domain/model/ResumenZona.kt
++++ b/app/src/main/java/ar/com/premates/domain/model/ResumenZona.kt
+@@ -3,8 +3,15 @@ package ar.com.premates.domain.model
+ /** Lo que muestra el widget de zona. */
+ sealed interface EstadoResumenZona {
+     /** No está en ninguna zona (o no dio permiso de ubicación). */
+-    data class FueraDeZona(val zonasDisponibles: Int) : EstadoResumenZona
++    data class FueraDeZona(val zonas: List<Zona>) : EstadoResumenZona
+ 
+-    /** Está en [zona]. [otros] es null si no se pudo contar (por ejemplo, sin red). */
+-    data class EnZona(val zona: Zona, val otros: Int?) : EstadoResumenZona
++    /**
++     * Está en [zona]. [otros] es null si no se pudo contar (por ejemplo, sin red).
++     * [jugadores] son los primeros que llegaron, para nombrarlos en el widget.
++     */
++    data class EnZona(
++        val zona: Zona,
++        val otros: Int?,
++        val jugadores: List<PerfilJugadorZona> = emptyList()
++    ) : EstadoResumenZona
+ }
+diff --git a/app/src/main/java/ar/com/premates/domain/model/VistoReciente.kt b/app/src/main/java/ar/com/premates/domain/model/VistoReciente.kt
+new file mode 100644
+index 0000000..a5d7b80
+--- /dev/null
++++ b/app/src/main/java/ar/com/premates/domain/model/VistoReciente.kt
+@@ -0,0 +1,12 @@
++package ar.com.premates.domain.model
++
++/** Un perfil abierto hace poco, con su rango y nivel si se pudieron consultar. */
++data class VistoReciente(
++    val riotId: String,
++    /** Como lo devuelve la API: "GOLD II", "Esmeralda II"… null si falló la consulta. */
++    val rango: String? = null,
++    val nivel: Int? = null
++) {
++    val nombre: String get() = riotId.substringBeforeLast('#')
++    val tag: String get() = riotId.substringAfterLast('#')
++}
+diff --git a/app/src/main/java/ar/com/premates/domain/usecase/ObtenerResumenRangoUseCase.kt b/app/src/main/java/ar/com/premates/domain/usecase/ObtenerResumenRangoUseCase.kt
+index a1c3603..27a4435 100644
+--- a/app/src/main/java/ar/com/premates/domain/usecase/ObtenerResumenRangoUseCase.kt
++++ b/app/src/main/java/ar/com/premates/domain/usecase/ObtenerResumenRangoUseCase.kt
+@@ -2,6 +2,8 @@ package ar.com.premates.domain.usecase
+ 
+ import ar.com.premates.domain.model.ErrorApp
+ import ar.com.premates.domain.model.EstadoResumenRango
++import ar.com.premates.domain.model.Partida
++import ar.com.premates.domain.model.PartidaResumen
+ import ar.com.premates.domain.model.ResumenRango
+ import ar.com.premates.domain.repository.BuscadorRepository
+ import ar.com.premates.domain.repository.PerfilRepository
+@@ -12,7 +14,8 @@ import kotlinx.coroutines.coroutineScope
+ 
+ /**
+  * Arma el resumen del widget de rango: busca el Riot ID del usuario en su perfil de
+- * comunidad y pide en paralelo el rango y las últimas [cantidadPartidas] partidas.
++ * comunidad y pide en paralelo el perfil de Riot (rango, nivel, ícono, maestrías) y
++ * las últimas [cantidadPartidas] partidas.
+  * Si el historial falla, el widget igual muestra el rango (sin las partidas).
+  */
+ class ObtenerResumenRangoUseCase(
+@@ -42,14 +45,33 @@ class ObtenerResumenRangoUseCase(
+                 onSuccess = { datos ->
+                     val ultimas = historial.await().getOrDefault(emptyList())
+                         .take(cantidadPartidas)
+-                        .map { it.resultado.equals("Victoria", ignoreCase = true) }
+-                    EstadoResumenRango.Datos(ResumenRango(riotId, datos.rangoSolo, ultimas))
++                        .map { it.aResumen() }
++                    EstadoResumenRango.Datos(
++                        ResumenRango(
++                            riotId = riotId,
++                            nivel = datos.nivel,
++                            iconoPerfilUrl = datos.iconoPerfil,
++                            rango = datos.rangoSolo,
++                            ultimasPartidas = ultimas,
++                            main = datos.campeones.maxByOrNull { it.puntosMaestria }
++                        )
++                    )
+                 },
+                 onFailure = { it.aEstadoError() }
+             )
+         }
+     }
+ 
++    private fun Partida.aResumen() = PartidaResumen(
++        campeon = campeon,
++        iconoUrl = iconoUrl,
++        gano = resultado.equals("Victoria", ignoreCase = true),
++        kills = kills,
++        muertes = muertes,
++        asistencias = asistencias,
++        cuando = cuando
++    )
++
+     private fun Throwable.aEstadoError() =
+         EstadoResumenRango.Error((this as? ErrorApp)?.mensaje ?: "No pudimos actualizar tu rango.")
+ }
+diff --git a/app/src/main/java/ar/com/premates/domain/usecase/ObtenerResumenZonaUseCase.kt b/app/src/main/java/ar/com/premates/domain/usecase/ObtenerResumenZonaUseCase.kt
+index 1c2907c..d3b884e 100644
+--- a/app/src/main/java/ar/com/premates/domain/usecase/ObtenerResumenZonaUseCase.kt
++++ b/app/src/main/java/ar/com/premates/domain/usecase/ObtenerResumenZonaUseCase.kt
+@@ -3,22 +3,37 @@ package ar.com.premates.domain.usecase
+ import ar.com.premates.domain.model.EstadoResumenZona
+ import ar.com.premates.domain.repository.PresenciaRepository
+ import ar.com.premates.domain.repository.ZonasRepository
++import kotlinx.coroutines.flow.filterNotNull
+ import kotlinx.coroutines.flow.first
++import kotlinx.coroutines.withTimeoutOrNull
+ 
+ /**
+- * Para el widget de zona: en qué zona está el usuario según la geofence y cuántos
+- * otros jugadores hay ahí (la misma cuenta que la pantalla Cerca, HU-10).
++ * Para el widget de zona: en qué zona está el usuario según la geofence, quiénes más
++ * están ahí (la misma lista que la pantalla Cerca, HU-11) y cuántos son. Si la lista
++ * no llega a tiempo, cae al conteo (HU-10).
+  */
+ class ObtenerResumenZonaUseCase(
+     private val presencia: PresenciaRepository,
+     private val zonas: ZonasRepository,
+-    private val contarOtros: ContarOtrosEnZonaUseCase
++    private val observarJugadores: ObservarJugadoresEnZonaUseCase,
++    private val contarOtros: ContarOtrosEnZonaUseCase,
++    private val maximoNombres: Int = 3,
++    private val espera: Long = 10_000
+ ) {
+     suspend operator fun invoke(): EstadoResumenZona {
+         val todas = zonas.obtenerZonas()
+         val dentro = presencia.observarZonasDentro().first()
+         val zona = todas.firstOrNull { it.id in dentro }
+-            ?: return EstadoResumenZona.FueraDeZona(todas.size)
+-        return EstadoResumenZona.EnZona(zona, contarOtros(zona.id).getOrNull())
++            ?: return EstadoResumenZona.FueraDeZona(todas)
++
++        val jugadores = withTimeoutOrNull(espera) {
++            observarJugadores(zona.id).filterNotNull().first()
++        }?.getOrNull()
++
++        return if (jugadores != null) {
++            EstadoResumenZona.EnZona(zona, jugadores.size, jugadores.take(maximoNombres).map { it.perfil })
++        } else {
++            EstadoResumenZona.EnZona(zona, contarOtros(zona.id).getOrNull())
++        }
+     }
+ }
+diff --git a/app/src/main/java/ar/com/premates/domain/usecase/ObtenerVistosRecientesUseCase.kt b/app/src/main/java/ar/com/premates/domain/usecase/ObtenerVistosRecientesUseCase.kt
+new file mode 100644
+index 0000000..4c718a0
+--- /dev/null
++++ b/app/src/main/java/ar/com/premates/domain/usecase/ObtenerVistosRecientesUseCase.kt
+@@ -0,0 +1,29 @@
++package ar.com.premates.domain.usecase
++
++import ar.com.premates.domain.model.VistoReciente
++import ar.com.premates.domain.repository.BuscadorRepository
++import ar.com.premates.domain.repository.VistosRecientesRepository
++import kotlinx.coroutines.async
++import kotlinx.coroutines.awaitAll
++import kotlinx.coroutines.coroutineScope
++
++/**
++ * Para el widget de búsqueda: los últimos perfiles abiertos con su rango y nivel,
++ * consultados en paralelo. Si uno falla, igual se muestra (solo el nombre).
++ */
++class ObtenerVistosRecientesUseCase(
++    private val vistos: VistosRecientesRepository,
++    private val buscador: BuscadorRepository
++) {
++    suspend operator fun invoke(): List<VistoReciente> = coroutineScope {
++        vistos.obtener().map { riotId ->
++            async {
++                val visto = VistoReciente(riotId)
++                buscador.buscarJugador(visto.nombre, visto.tag).fold(
++                    onSuccess = { visto.copy(rango = it.rango, nivel = it.nivel) },
++                    onFailure = { visto }
++                )
++            }
++        }.awaitAll()
++    }
++}
+diff --git a/app/src/main/java/ar/com/premates/presentation/widget/ActualizarWidgetsWorker.kt b/app/src/main/java/ar/com/premates/presentation/widget/ActualizarWidgetsWorker.kt
+index ac02e1f..758efe6 100644
+--- a/app/src/main/java/ar/com/premates/presentation/widget/ActualizarWidgetsWorker.kt
++++ b/app/src/main/java/ar/com/premates/presentation/widget/ActualizarWidgetsWorker.kt
+@@ -5,10 +5,10 @@ import android.util.Log
+ import androidx.work.CoroutineWorker
+ import androidx.work.WorkerParameters
+ import ar.com.premates.domain.model.EstadoResumenRango
+-import ar.com.premates.domain.repository.VistosRecientesRepository
+ import ar.com.premates.domain.repository.WidgetsRepository
+ import ar.com.premates.domain.usecase.ObtenerResumenRangoUseCase
+ import ar.com.premates.domain.usecase.ObtenerResumenZonaUseCase
++import ar.com.premates.domain.usecase.ObtenerVistosRecientesUseCase
+ import org.koin.core.component.KoinComponent
+ import org.koin.core.component.inject
+ 
+@@ -24,7 +24,7 @@ class ActualizarWidgetsWorker(
+ 
+     private val obtenerRango: ObtenerResumenRangoUseCase by inject()
+     private val obtenerZona: ObtenerResumenZonaUseCase by inject()
+-    private val vistos: VistosRecientesRepository by inject()
++    private val obtenerVistos: ObtenerVistosRecientesUseCase by inject()
+     private val widgets: WidgetsRepository by inject()
+ 
+     override suspend fun doWork(): Result {
+@@ -36,7 +36,7 @@ class ActualizarWidgetsWorker(
+         }
+ 
+         if (EstadoWidgets.ids(contexto, BuscarWidget::class.java).isNotEmpty()) {
+-            BuscarWidgetEstado.publicar(contexto, vistos.obtener())
++            BuscarWidgetEstado.publicar(contexto, obtenerVistos())
+         }
+ 
+         if (EstadoWidgets.ids(contexto, ZonaWidget::class.java).isNotEmpty()) {
+diff --git a/app/src/main/java/ar/com/premates/presentation/widget/BuscarWidget.kt b/app/src/main/java/ar/com/premates/presentation/widget/BuscarWidget.kt
+index 2d13d47..3927007 100644
+--- a/app/src/main/java/ar/com/premates/presentation/widget/BuscarWidget.kt
++++ b/app/src/main/java/ar/com/premates/presentation/widget/BuscarWidget.kt
+@@ -17,16 +17,13 @@ import androidx.glance.LocalSize
+ import androidx.glance.action.clickable
+ import androidx.glance.appwidget.GlanceAppWidget
+ import androidx.glance.appwidget.SizeMode
+-import androidx.glance.appwidget.cornerRadius
+ import androidx.glance.appwidget.provideContent
+ import androidx.glance.background
+ import androidx.glance.currentState
+ import androidx.glance.layout.Alignment
+-import androidx.glance.layout.Box
+ import androidx.glance.layout.Column
+ import androidx.glance.layout.Row
+ import androidx.glance.layout.Spacer
+-import androidx.glance.layout.fillMaxSize
+ import androidx.glance.layout.fillMaxWidth
+ import androidx.glance.layout.height
+ import androidx.glance.layout.padding
+@@ -38,18 +35,22 @@ import androidx.glance.text.FontWeight
+ import androidx.glance.text.Text
+ import androidx.glance.text.TextStyle
+ import ar.com.premates.R
++import ar.com.premates.domain.model.VistoReciente
+ import kotlinx.serialization.Serializable
+ 
+ /**
+- * Widget de búsqueda rápida: una barra que abre el buscador con el teclado listo y,
+- * si entra, los últimos invocadores que abriste para volver a ellos de un toque.
++ * Widget de búsqueda rápida: una barra que abre el buscador con el teclado listo y
++ * los últimos invocadores que abriste, con su rango y nivel, para volver de un toque.
++ *
++ * - Chico (4×1): solo la barra.
++ * - Mediano (4×2): marca, barra y los vistos como chips.
++ * - Grande (4×3): los vistos en filas con rango y nivel.
+  */
+ class BuscarWidget : GlanceAppWidget() {
+ 
+     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
+ 
+-    /** Chico (4×1): solo la barra. Mediano: barra y vistos hace poco. */
+-    override val sizeMode = SizeMode.Responsive(setOf(CHICO, MEDIANO))
++    override val sizeMode = SizeMode.Responsive(setOf(CHICO, MEDIANO, GRANDE))
+ 
+     override suspend fun provideGlance(context: Context, id: GlanceId) {
+         provideContent {
+@@ -59,13 +60,29 @@ class BuscarWidget : GlanceAppWidget() {
+ 
+     companion object {
+         val CHICO = DpSize(180.dp, 48.dp)
+-        val MEDIANO = DpSize(180.dp, 110.dp)
++        val MEDIANO = DpSize(250.dp, 130.dp)
++        val GRANDE = DpSize(250.dp, 250.dp)
+     }
+ }
+ 
++@Serializable
++data class VistoUi(
++    val riotId: String,
++    /** "Esmeralda II"; null si no se pudo consultar. */
++    val rango: String? = null,
++    /** El texto original de la API, para el color del tier. */
++    val rangoApi: String? = null,
++    val nivel: Int? = null
++) {
++    val nombre: String get() = riotId.substringBeforeLast('#')
++    val tag: String get() = riotId.substringAfterLast('#')
++}
++
+ /** Los Riot ID vistos hace poco, del más nuevo al más viejo. */
+ @Serializable
+-data class BuscarWidgetUi(val vistos: List<String> = emptyList())
++data class BuscarWidgetUi(val vistos: List<VistoUi> = emptyList())
++
++internal fun VistoReciente.aUi() = VistoUi(riotId, textoRango(rango), rango, nivel)
+ 
+ internal object BuscarWidgetEstado {
+     private val CLAVE = stringPreferencesKey("buscar_widget_ui")
+@@ -73,91 +90,169 @@ internal object BuscarWidgetEstado {
+     fun leer(prefs: Preferences): BuscarWidgetUi =
+         EstadoWidgets.leer(prefs, CLAVE, BuscarWidgetUi.serializer(), BuscarWidgetUi())
+ 
+-    suspend fun publicar(context: Context, vistos: List<String>) =
++    suspend fun publicar(context: Context, vistos: List<VistoReciente>) =
+         EstadoWidgets.modificar(context, BuscarWidget(), CLAVE, BuscarWidgetUi.serializer(), BuscarWidgetUi()) {
+-            BuscarWidgetUi(vistos)
++            BuscarWidgetUi(vistos.map { it.aUi() })
+         }
+ }
+ 
+ @Composable
+ private fun BuscarWidgetContenido(ui: BuscarWidgetUi) {
+-    val context = LocalContext.current
+-    val conVistos = LocalSize.current.height >= BuscarWidget.MEDIANO.height
+-
++    val alto = LocalSize.current.height
+     Column(
+-        modifier = GlanceModifier
+-            .fillMaxSize()
+-            .background(Fondo)
+-            .cornerRadius(16.dp)
+-            .padding(10.dp),
++        modifier = GlanceModifier.fondoWidget().padding(horizontal = 14.dp, vertical = 12.dp),
+         verticalAlignment = Alignment.CenterVertically
+     ) {
+-        // Barra de búsqueda (en un widget no se puede escribir: abre el buscador de la app)
+-        Row(
+-            modifier = GlanceModifier
+-                .fillMaxWidth()
+-                .height(40.dp)
+-                .background(FondoElevado)
+-                .cornerRadius(20.dp)
+-                .padding(horizontal = 12.dp)
+-                .clickable(abrirEnApp(context, DestinoWidget.Buscar)),
+-            verticalAlignment = Alignment.CenterVertically
+-        ) {
++        when {
++            alto >= BuscarWidget.GRANDE.height -> {
++                Marca()
++                Spacer(GlanceModifier.height(10.dp))
++                BarraBusqueda()
++                Spacer(GlanceModifier.height(12.dp))
++                Etiqueta("Vistos hace poco")
++                if (ui.vistos.isEmpty()) SinVistos()
++                else ui.vistos.forEach { visto ->
++                    Spacer(GlanceModifier.height(6.dp))
++                    FilaVisto(visto)
++                }
++            }
++            alto >= BuscarWidget.MEDIANO.height -> {
++                Marca()
++                Spacer(GlanceModifier.height(8.dp))
++                BarraBusqueda()
++                Spacer(GlanceModifier.height(8.dp))
++                if (ui.vistos.isEmpty()) SinVistos()
++                else Row(modifier = GlanceModifier.fillMaxWidth()) {
++                    ui.vistos.forEachIndexed { i, visto ->
++                        if (i > 0) Spacer(GlanceModifier.width(6.dp))
++                        ChipVisto(visto, GlanceModifier.defaultWeight())
++                    }
++                }
++            }
++            else -> BarraBusqueda()
++        }
++    }
++}
++
++/** Logo y nombre de la app, con la acción a la derecha. */
++@Composable
++private fun Marca() {
++    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
++        FormaTenida(R.drawable.widget_pastilla, Dorado, GlanceModifier.size(22.dp)) {
+             Image(
+-                provider = ImageProvider(R.drawable.ic_widget_buscar),
++                provider = ImageProvider(R.drawable.ic_logo_premates),
+                 contentDescription = null,
+-                colorFilter = ColorFilter.tint(Dorado),
+-                modifier = GlanceModifier.size(18.dp)
+-            )
+-            Spacer(GlanceModifier.width(8.dp))
+-            Text(
+-                text = "Buscar invocador  Nombre#TAG",
+-                style = TextStyle(color = TextoSecundario, fontSize = 13.sp),
+-                maxLines = 1
++                colorFilter = ColorFilter.tint(Fondo),
++                modifier = GlanceModifier.size(16.dp)
+             )
+         }
++        Spacer(GlanceModifier.width(8.dp))
++        Text("PREMATES", style = TextStyle(color = Dorado, fontSize = 12.sp, fontWeight = FontWeight.Bold))
++        Spacer(GlanceModifier.defaultWeight())
++        Text("Buscar invocador", style = TextStyle(color = TextoSecundario, fontSize = 11.sp))
++    }
++}
+ 
+-        if (conVistos) {
+-            Spacer(GlanceModifier.height(8.dp))
++/** Barra con borde dorado; en un widget no se puede escribir, así que abre el buscador. */
++@Composable
++private fun BarraBusqueda() {
++    val context = LocalContext.current
++    Row(
++        modifier = GlanceModifier
++            .fillMaxWidth()
++            .height(42.dp)
++            .background(ImageProvider(R.drawable.widget_busqueda))
++            .padding(start = 14.dp, end = 6.dp)
++            .clickable(abrirEnApp(context, DestinoWidget.Buscar)),
++        verticalAlignment = Alignment.CenterVertically
++    ) {
++        Image(
++            provider = ImageProvider(R.drawable.ic_widget_buscar),
++            contentDescription = null,
++            colorFilter = ColorFilter.tint(Dorado),
++            modifier = GlanceModifier.size(18.dp)
++        )
++        Spacer(GlanceModifier.width(8.dp))
++        Text(
++            "Nombre#TAG",
++            style = TextStyle(color = TextoSecundario, fontSize = 14.sp),
++            maxLines = 1,
++            modifier = GlanceModifier.defaultWeight()
++        )
++        FormaTenida(R.drawable.widget_pastilla, Dorado, GlanceModifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
++            Text("LAS", style = TextStyle(color = Fondo, fontSize = 11.sp, fontWeight = FontWeight.Bold))
++        }
++    }
++}
++
++@Composable
++private fun SinVistos() {
++    Spacer(GlanceModifier.height(4.dp))
++    Text(
++        "Los perfiles que abras van a aparecer acá.",
++        style = TextStyle(color = TextoSecundario, fontSize = 12.sp),
++        maxLines = 2
++    )
++}
++
++/** Fila: punto del color del tier, nombre#TAG, rango y nivel. */
++@Composable
++private fun FilaVisto(visto: VistoUi) {
++    val context = LocalContext.current
++    Row(
++        modifier = GlanceModifier
++            .fillMaxWidth()
++            .background(ImageProvider(R.drawable.widget_tarjeta))
++            .padding(horizontal = 9.dp, vertical = 7.dp)
++            .clickable(abrirEnApp(context, DestinoWidget.Jugador(visto.riotId))),
++        verticalAlignment = Alignment.CenterVertically
++    ) {
++        PuntoTier(visto, 26)
++        Spacer(GlanceModifier.width(9.dp))
++        Text(visto.nombre, style = TextStyle(color = Texto, fontSize = 13.sp, fontWeight = FontWeight.Bold), maxLines = 1)
++        Text(" #${visto.tag}", style = TextStyle(color = TextoSecundario, fontSize = 12.sp), maxLines = 1)
++        Spacer(GlanceModifier.defaultWeight())
++        Column(horizontalAlignment = Alignment.End) {
+             Text(
+-                text = "Vistos hace poco",
+-                style = TextStyle(color = TextoSecundario, fontSize = 11.sp)
++                visto.rango ?: "—",
++                style = TextStyle(color = colorRango(visto.rangoApi), fontSize = 11.sp, fontWeight = FontWeight.Medium),
++                maxLines = 1
+             )
+-            Spacer(GlanceModifier.height(4.dp))
+-            if (ui.vistos.isEmpty()) {
+-                Text(
+-                    text = "Los perfiles que abras van a aparecer acá.",
+-                    style = TextStyle(color = Texto, fontSize = 12.sp),
+-                    maxLines = 2
+-                )
+-            } else {
+-                Row(modifier = GlanceModifier.fillMaxWidth()) {
+-                    ui.vistos.forEachIndexed { i, riotId ->
+-                        if (i > 0) Spacer(GlanceModifier.width(6.dp))
+-                        ChipJugador(riotId, GlanceModifier.defaultWeight())
+-                    }
+-                }
+-            }
++            visto.nivel?.let { Text("Nv. $it", style = TextStyle(color = TextoSecundario, fontSize = 10.sp)) }
+         }
+     }
+ }
+ 
++/** Chip compacto para el tamaño mediano: nombre y rango abajo. */
+ @Composable
+-private fun ChipJugador(riotId: String, modifier: GlanceModifier) {
++private fun ChipVisto(visto: VistoUi, modifier: GlanceModifier) {
+     val context = LocalContext.current
+-    Box(
++    Row(
+         modifier = modifier
+-            .height(32.dp)
+-            .background(FondoElevado)
+-            .cornerRadius(8.dp)
+-            .padding(horizontal = 8.dp)
+-            .clickable(abrirEnApp(context, DestinoWidget.Jugador(riotId))),
+-        contentAlignment = Alignment.Center
++            .background(ImageProvider(R.drawable.widget_tarjeta))
++            .padding(horizontal = 7.dp, vertical = 5.dp)
++            .clickable(abrirEnApp(context, DestinoWidget.Jugador(visto.riotId))),
++        verticalAlignment = Alignment.CenterVertically
+     ) {
++        PuntoTier(visto, 18)
++        Spacer(GlanceModifier.width(5.dp))
++        Column {
++            Text(visto.nombre, style = TextStyle(color = Texto, fontSize = 11.sp, fontWeight = FontWeight.Bold), maxLines = 1)
++            Text(
++                visto.rango ?: "#${visto.tag}",
++                style = TextStyle(color = TextoSecundario, fontSize = 9.sp),
++                maxLines = 1
++            )
++        }
++    }
++}
++
++@Composable
++private fun PuntoTier(visto: VistoUi, tamanio: Int) {
++    FormaTenida(R.drawable.widget_circulo, colorRango(visto.rangoApi), GlanceModifier.size(tamanio.dp)) {
+         Text(
+-            text = riotId.substringBeforeLast('#'),
+-            style = TextStyle(color = Texto, fontSize = 12.sp, fontWeight = FontWeight.Medium),
+-            maxLines = 1
++            (visto.rango ?: visto.nombre).take(1).uppercase(),
++            style = TextStyle(color = Fondo, fontSize = (tamanio * 0.4f).sp, fontWeight = FontWeight.Bold)
+         )
+     }
+ }
+diff --git a/app/src/main/java/ar/com/premates/presentation/widget/ImagenesWidget.kt b/app/src/main/java/ar/com/premates/presentation/widget/ImagenesWidget.kt
+new file mode 100644
+index 0000000..675d701
+--- /dev/null
++++ b/app/src/main/java/ar/com/premates/presentation/widget/ImagenesWidget.kt
+@@ -0,0 +1,52 @@
++package ar.com.premates.presentation.widget
++
++import android.content.Context
++import android.graphics.Bitmap
++import android.graphics.BitmapFactory
++import androidx.core.graphics.drawable.toBitmap
++import ar.com.premates.presentation.ui.components.RankEmblemTransformation
++import coil.imageLoader
++import coil.request.ImageRequest
++import coil.request.SuccessResult
++import coil.transform.CircleCropTransformation
++import coil.transform.RoundedCornersTransformation
++import coil.transform.Transformation
++import java.io.File
++
++/**
++ * El launcher no puede bajar imágenes: el worker las descarga con Coil (usa la misma
++ * caché que la app), las recorta y las guarda chicas en un archivo. El widget guarda
++ * solo la ruta y las lee al dibujarse.
++ */
++internal object ImagenesWidget {
++
++    enum class Forma(val transformacion: Transformation) {
++        CIRCULO(CircleCropTransformation()),
++        REDONDEADA(RoundedCornersTransformation(18f)),
++        EMBLEMA(RankEmblemTransformation)
++    }
++
++    /** Tamaño en píxeles: alcanza para 64 dp y no pesa en la memoria de RemoteViews. */
++    private const val LADO = 128
++
++    private fun carpeta(context: Context) = File(context.filesDir, "widgets").apply { mkdirs() }
++
++    /** Descarga [url] y la guarda como [nombre].png. Devuelve la ruta, o null si falló. */
++    suspend fun guardar(context: Context, url: String?, nombre: String, forma: Forma): String? {
++        if (url.isNullOrBlank()) return null
++        val request = ImageRequest.Builder(context)
++            .data(url)
++            .size(LADO)
++            .allowHardware(false)
++            .transformations(forma.transformacion)
++            .build()
++        val resultado = context.imageLoader.execute(request) as? SuccessResult ?: return null
++        return runCatching {
++            val archivo = File(carpeta(context), "$nombre.png")
++            archivo.outputStream().use { resultado.drawable.toBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
++            archivo.absolutePath
++        }.getOrNull()
++    }
++
++    fun leer(ruta: String?): Bitmap? = ruta?.let { runCatching { BitmapFactory.decodeFile(it) }.getOrNull() }
++}
+diff --git a/app/src/main/java/ar/com/premates/presentation/widget/RangoWidget.kt b/app/src/main/java/ar/com/premates/presentation/widget/RangoWidget.kt
+index e3c9102..d81fd6f 100644
+--- a/app/src/main/java/ar/com/premates/presentation/widget/RangoWidget.kt
++++ b/app/src/main/java/ar/com/premates/presentation/widget/RangoWidget.kt
+@@ -10,11 +10,11 @@ import androidx.glance.GlanceId
+ import androidx.glance.GlanceModifier
+ import androidx.glance.LocalContext
+ import androidx.glance.LocalSize
++import androidx.glance.ImageProvider
+ import androidx.glance.action.clickable
+ import androidx.glance.appwidget.GlanceAppWidget
+ import androidx.glance.appwidget.LinearProgressIndicator
+ import androidx.glance.appwidget.SizeMode
+-import androidx.glance.appwidget.cornerRadius
+ import androidx.glance.appwidget.provideContent
+ import androidx.glance.background
+ import androidx.glance.currentState
+@@ -23,7 +23,6 @@ import androidx.glance.layout.Box
+ import androidx.glance.layout.Column
+ import androidx.glance.layout.Row
+ import androidx.glance.layout.Spacer
+-import androidx.glance.layout.fillMaxSize
+ import androidx.glance.layout.fillMaxWidth
+ import androidx.glance.layout.height
+ import androidx.glance.layout.padding
+@@ -33,8 +32,8 @@ import androidx.glance.state.GlanceStateDefinition
+ import androidx.glance.state.PreferencesGlanceStateDefinition
+ import androidx.glance.text.FontWeight
+ import androidx.glance.text.Text
+-import androidx.glance.text.TextAlign
+ import androidx.glance.text.TextStyle
++import ar.com.premates.R
+ 
+ /**
+  * Widget de la pantalla de inicio con el rango del usuario (Jetpack Glance).
+@@ -42,179 +41,307 @@ import androidx.glance.text.TextStyle
+  * Glance traduce estos Composables a RemoteViews: el launcher los dibuja aunque la
+  * app esté cerrada. Los datos los trae [ActualizarWidgetsWorker] y quedan en el
+  * estado del widget; acá solo se leen.
++ *
++ * - Chico (2×1): emblema, rango, LP y winrate.
++ * - Mediano (3×2 / 4×2): suma el encabezado con ícono y nivel, la barra de LP y
++ *   las últimas partidas como íconos de campeón con su KDA.
++ * - Grande (4×3 o más): las últimas partidas en filas y el campeón main.
+  */
+ class RangoWidget : GlanceAppWidget() {
+ 
+     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
+ 
+-    /** Chico (2×1): rango y LP. Mediano: suma winrate y últimas partidas. */
+-    override val sizeMode = SizeMode.Responsive(setOf(CHICO, MEDIANO))
++    override val sizeMode = SizeMode.Responsive(setOf(CHICO, MEDIANO, GRANDE))
+ 
+     override suspend fun provideGlance(context: Context, id: GlanceId) {
+         provideContent {
+-            val ui = RangoWidgetEstado.leer(currentState<Preferences>())
+-            RangoWidgetContenido(ui)
++            RangoWidgetContenido(RangoWidgetEstado.leer(currentState<Preferences>()))
+         }
+     }
+ 
+     companion object {
+         val CHICO = DpSize(110.dp, 48.dp)
+-        val MEDIANO = DpSize(180.dp, 110.dp)
++        val MEDIANO = DpSize(200.dp, 150.dp)
++        val GRANDE = DpSize(250.dp, 260.dp)
+     }
+ }
+ 
+ @Composable
+ private fun RangoWidgetContenido(ui: RangoWidgetUi) {
+     val context = LocalContext.current
+-    val esChico = LocalSize.current.height < RangoWidget.MEDIANO.height
++    val alto = LocalSize.current.height
+ 
+     Box(
+         modifier = GlanceModifier
+-            .fillMaxSize()
+-            .background(Fondo)
+-            .cornerRadius(16.dp)
+-            .padding(horizontal = 12.dp, vertical = 10.dp)
++            .fondoWidget()
++            .padding(horizontal = 14.dp, vertical = 12.dp)
+             .clickable(abrirEnApp(context, DestinoWidget.MiPerfil)),
+         contentAlignment = Alignment.CenterStart
+     ) {
+         when (ui.tipo) {
+-            RangoWidgetUi.Tipo.CARGANDO -> Mensaje("Cargando tu rango…", conBotonActualizar = false)
+-            RangoWidgetUi.Tipo.SIN_SESION -> Mensaje("Iniciá sesión en Premates para ver tu rango.")
+-            RangoWidgetUi.Tipo.SIN_RIOT_ID -> Mensaje("Cargá tu Riot ID en tu perfil para ver tu rango.")
+-            RangoWidgetUi.Tipo.ERROR -> Mensaje(ui.error ?: "No pudimos actualizar tu rango.")
+-            RangoWidgetUi.Tipo.DATOS -> if (esChico) RangoChico(ui) else RangoMediano(ui)
++            RangoWidgetUi.Tipo.CARGANDO -> Mensaje("Cargando tu rango…", "Puede tardar unos segundos.", conBoton = false)
++            RangoWidgetUi.Tipo.SIN_SESION -> Mensaje("Iniciá sesión", "Entrá a Premates para ver tu rango acá.")
++            RangoWidgetUi.Tipo.SIN_RIOT_ID -> Mensaje("Falta tu Riot ID", "Cargalo en tu perfil para ver tu rango.")
++            RangoWidgetUi.Tipo.ERROR -> Mensaje("No pudimos cargar tu rango", ui.error ?: "Probá de nuevo en un rato.")
++            RangoWidgetUi.Tipo.DATOS -> when {
++                alto >= RangoWidget.GRANDE.height -> RangoGrande(ui)
++                alto >= RangoWidget.MEDIANO.height -> RangoMediano(ui)
++                else -> RangoChico(ui)
++            }
+         }
+     }
+ }
+ 
+ @Composable
+-private fun Mensaje(texto: String, conBotonActualizar: Boolean = true) {
++private fun Mensaje(titulo: String, detalle: String, conBoton: Boolean = true) {
+     Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+-        Text(
+-            text = texto,
+-            style = TextStyle(color = Texto, fontSize = 13.sp),
+-            maxLines = 3,
+-            modifier = GlanceModifier.defaultWeight()
+-        )
+-        if (conBotonActualizar) BotonActualizar()
++        Column(modifier = GlanceModifier.defaultWeight()) {
++            Etiqueta("Mi rango", Dorado)
++            Spacer(GlanceModifier.height(4.dp))
++            Text(titulo, style = TextStyle(color = Texto, fontSize = 15.sp, fontWeight = FontWeight.Bold), maxLines = 2)
++            Text(detalle, style = TextStyle(color = TextoSecundario, fontSize = 12.sp), maxLines = 3)
++        }
++        if (conBoton) BotonActualizar()
+     }
+ }
+ 
++// ── Tamaños ──────────────────────────────────────────────────────────────────
++
+ @Composable
+ private fun RangoChico(ui: RangoWidgetUi) {
+     Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+-        EmblemaTier(ui, tamanio = 32)
+-        Spacer(GlanceModifier.width(8.dp))
++        Emblema(ui, 40)
++        Spacer(GlanceModifier.width(10.dp))
+         Column(modifier = GlanceModifier.defaultWeight()) {
+             Text(
+-                text = ui.rangoTexto,
++                ui.rangoTexto.uppercase(),
+                 style = TextStyle(color = Dorado, fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                 maxLines = 1
+             )
+-            Text(
+-                text = "${ui.lp} LP · ${ui.porcentajeVictorias}% WR",
+-                style = TextStyle(color = TextoSecundario, fontSize = 12.sp),
+-                maxLines = 1
+-            )
++            Row {
++                Text("${ui.lp} LP · ", style = TextStyle(color = TextoSecundario, fontSize = 12.sp), maxLines = 1)
++                Text("${ui.porcentajeVictorias}%", style = TextStyle(color = Victoria, fontSize = 12.sp, fontWeight = FontWeight.Bold))
++            }
+         }
+     }
+ }
+ 
+ @Composable
+ private fun RangoMediano(ui: RangoWidgetUi) {
+-    Column(modifier = GlanceModifier.fillMaxSize()) {
+-        // Encabezado: Riot ID y botón de actualizar
+-        Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+-            Text(
+-                text = ui.riotId,
+-                style = TextStyle(color = TextoSecundario, fontSize = 12.sp),
+-                maxLines = 1,
+-                modifier = GlanceModifier.defaultWeight()
+-            )
+-            BotonActualizar(ui.actualizando)
+-        }
++    val ancho = LocalSize.current.width
++    // Íconos de 34 dp + 7 de separación, descontando el padding.
++    val cuantas = ((ancho.value - 28 - 40) / 41).toInt().coerceIn(3, 5)
++    Column(modifier = GlanceModifier.fillMaxWidth()) {
++        Encabezado(ui)
+         Spacer(GlanceModifier.height(6.dp))
++        BloqueRango(ui, tamanioEmblema = 48, compacto = true)
++        Spacer(GlanceModifier.height(8.dp))
++        Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
++            if (ui.partidas.isEmpty()) {
++                Text("Sin partidas recientes", style = TextStyle(color = TextoSecundario, fontSize = 11.sp))
++            } else {
++                ui.partidas.take(cuantas).forEachIndexed { i, partida ->
++                    if (i > 0) Spacer(GlanceModifier.width(7.dp))
++                    CampeonConKda(partida)
++                }
++            }
++            Spacer(GlanceModifier.defaultWeight())
++            PieActualizado(ui)
++        }
++    }
++}
+ 
+-        // Rango, LP y barra de progreso hacia la próxima división
++@Composable
++private fun RangoGrande(ui: RangoWidgetUi) {
++    val alto = LocalSize.current.height
++    // Lo que sobra después del encabezado, el rango y el main, en filas de 41 dp.
++    val filas = ((alto.value - 215) / 41).toInt().coerceIn(1, 5)
++    Column(modifier = GlanceModifier.fillMaxWidth()) {
++        Encabezado(ui)
++        Spacer(GlanceModifier.height(10.dp))
++        BloqueRango(ui, tamanioEmblema = 64, compacto = false)
++        Separador()
++        Etiqueta("Últimas partidas")
++        Spacer(GlanceModifier.height(6.dp))
++        if (ui.partidas.isEmpty()) {
++            Text("Sin partidas recientes", style = TextStyle(color = TextoSecundario, fontSize = 12.sp))
++        } else {
++            ui.partidas.take(filas).forEach { partida ->
++                FilaPartida(partida)
++                Spacer(GlanceModifier.height(5.dp))
++            }
++        }
++        Spacer(GlanceModifier.defaultWeight())
+         Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+-            EmblemaTier(ui, tamanio = 40)
+-            Spacer(GlanceModifier.width(10.dp))
+-            Column(modifier = GlanceModifier.defaultWeight()) {
+-                Text(
+-                    text = ui.rangoTexto,
+-                    style = TextStyle(color = Dorado, fontSize = 18.sp, fontWeight = FontWeight.Bold),
+-                    maxLines = 1
+-                )
+-                Text(
+-                    text = "${ui.lp} LP · ${ui.porcentajeVictorias}% WR (${ui.victorias}V ${ui.derrotas}D)",
+-                    style = TextStyle(color = Texto, fontSize = 12.sp),
+-                    maxLines = 1
+-                )
+-                Spacer(GlanceModifier.height(4.dp))
+-                LinearProgressIndicator(
+-                    progress = (ui.lp / 100f).coerceIn(0f, 1f),
+-                    modifier = GlanceModifier.fillMaxWidth().height(4.dp),
+-                    color = Dorado,
+-                    backgroundColor = Pista
+-                )
++            ui.main?.let { ChipMain(it) }
++            Spacer(GlanceModifier.defaultWeight())
++            PieActualizado(ui)
++        }
++    }
++}
++
++// ── Piezas ───────────────────────────────────────────────────────────────────
++
++/** Ícono de invocador, Riot ID, nivel y botón de actualizar. */
++@Composable
++private fun Encabezado(ui: RangoWidgetUi) {
++    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
++        // Aro dorado alrededor del ícono
++        FormaTenida(R.drawable.widget_circulo, Dorado, GlanceModifier.size(30.dp)) {
++            ImagenOInicial(ui.iconoPerfil, ui.nombre, color(androidx.compose.ui.graphics.Color(0xFF5B3FA0)), 27.dp)
++        }
++        Spacer(GlanceModifier.width(8.dp))
++        Text(ui.nombre, style = TextStyle(color = Texto, fontSize = 14.sp, fontWeight = FontWeight.Bold), maxLines = 1)
++        if (ui.tag.isNotBlank()) {
++            Text(" #${ui.tag}", style = TextStyle(color = TextoSecundario, fontSize = 13.sp), maxLines = 1)
++        }
++        if (ui.nivel > 0) {
++            Spacer(GlanceModifier.width(6.dp))
++            FormaTenida(R.drawable.widget_pastilla, Pista, GlanceModifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
++                Text("Nv. ${ui.nivel}", style = TextStyle(color = TextoSecundario, fontSize = 10.sp))
+             }
+         }
+         Spacer(GlanceModifier.defaultWeight())
++        BotonActualizar(ui.actualizando)
++    }
++}
+ 
+-        // Últimas partidas: azul victoria, gris derrota
+-        Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+-            if (ui.ultimas.isEmpty()) {
+-                Text("Sin partidas recientes", style = TextStyle(color = TextoSecundario, fontSize = 11.sp))
++/** Emblema, rango, LP con su barra y winrate. */
++@Composable
++private fun BloqueRango(ui: RangoWidgetUi, tamanioEmblema: Int, compacto: Boolean) {
++    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
++        Emblema(ui, tamanioEmblema)
++        Spacer(GlanceModifier.width(12.dp))
++        Column(modifier = GlanceModifier.defaultWeight()) {
++            if (compacto) {
++                Row(verticalAlignment = Alignment.CenterVertically) {
++                    Text(
++                        ui.rangoTexto.uppercase(),
++                        style = TextStyle(color = Dorado, fontSize = 18.sp, fontWeight = FontWeight.Bold),
++                        maxLines = 1
++                    )
++                    Text(
++                        "  ${ui.lp} LP",
++                        style = TextStyle(color = Texto, fontSize = 14.sp, fontWeight = FontWeight.Bold),
++                        maxLines = 1
++                    )
++                }
+             } else {
+-                ui.ultimas.forEachIndexed { i, gano ->
+-                    if (i > 0) Spacer(GlanceModifier.width(4.dp))
+-                    ResultadoPartida(gano)
++                Text(
++                    ui.rangoTexto.uppercase(),
++                    style = TextStyle(color = Dorado, fontSize = 21.sp, fontWeight = FontWeight.Bold),
++                    maxLines = 1
++                )
++                Row(verticalAlignment = Alignment.CenterVertically) {
++                    Text("${ui.lp} LP", style = TextStyle(color = Texto, fontSize = 13.sp, fontWeight = FontWeight.Bold))
++                    Text("  ·  Solo/Duo", style = TextStyle(color = TextoSecundario, fontSize = 12.sp))
+                 }
+             }
+-            Spacer(GlanceModifier.defaultWeight())
+-            Text(
+-                text = if (ui.error != null) "Sin actualizar · ${ui.actualizado}" else ui.actualizado,
+-                style = TextStyle(color = TextoSecundario, fontSize = 10.sp),
+-                maxLines = 1
++            Spacer(GlanceModifier.height(5.dp))
++            LinearProgressIndicator(
++                progress = (ui.lp / 100f).coerceIn(0f, 1f),
++                modifier = GlanceModifier.fillMaxWidth().height(5.dp),
++                color = Dorado,
++                backgroundColor = Pista
+             )
++            Spacer(GlanceModifier.height(5.dp))
++            Row(verticalAlignment = Alignment.CenterVertically) {
++                Text("${ui.porcentajeVictorias}%", style = TextStyle(color = Victoria, fontSize = 12.sp, fontWeight = FontWeight.Bold))
++                Text(
++                    " WR · ${ui.victorias}V ${ui.derrotas}D",
++                    style = TextStyle(color = TextoSecundario, fontSize = 12.sp),
++                    maxLines = 1
++                )
++            }
+         }
+     }
+ }
+ 
+-/** Círculo del color del tier con su inicial (el launcher no carga URLs). */
++/** Emblema real del rango; si no bajó, un círculo del color del tier con la inicial. */
+ @Composable
+-private fun EmblemaTier(ui: RangoWidgetUi, tamanio: Int) {
+-    Box(
+-        modifier = GlanceModifier
+-            .size(tamanio.dp)
+-            .background(colorTier(ui.tier))
+-            .cornerRadius((tamanio / 2).dp),
+-        contentAlignment = Alignment.Center
+-    ) {
++private fun Emblema(ui: RangoWidgetUi, tamanio: Int) {
++    ImagenOInicial(ui.emblema, ui.rangoTexto.take(1), colorTier(ui.tier), tamanio.dp)
++}
++
++/** Ícono del campeón con marco azul (victoria) o gris (derrota) y el KDA abajo. */
++@Composable
++private fun CampeonConKda(partida: PartidaUi) {
++    Column(horizontalAlignment = Alignment.CenterHorizontally) {
++        MarcoCampeon(partida.icono, partida.campeon, partida.gano, 34)
++        Spacer(GlanceModifier.height(3.dp))
+         Text(
+-            text = ui.rangoTexto.take(1),
+-            style = TextStyle(
+-                color = Fondo,
+-                fontSize = (tamanio * 0.45f).sp,
+-                fontWeight = FontWeight.Bold,
+-                textAlign = TextAlign.Center
+-            )
++            partida.kda,
++            style = TextStyle(color = if (partida.gano) Victoria else TextoSecundario, fontSize = 9.sp),
++            maxLines = 1
+         )
+     }
+ }
+ 
+ @Composable
+-private fun ResultadoPartida(gano: Boolean) {
+-    Box(
++private fun MarcoCampeon(icono: String?, campeon: String, gano: Boolean, tamanio: Int) {
++    FormaTenida(R.drawable.widget_cuadro, if (gano) Victoria else Derrota, GlanceModifier.size(tamanio.dp)) {
++        ImagenOInicial(icono, campeon, Pista, (tamanio - 4).dp, circular = false)
++    }
++}
++
++/** Fila de partida: barra de color, campeón, resultado, KDA y cuándo. */
++@Composable
++private fun FilaPartida(partida: PartidaUi) {
++    Row(
+         modifier = GlanceModifier
+-            .size(20.dp)
+-            .background(if (gano) Victoria else Derrota)
+-            .cornerRadius(4.dp),
+-        contentAlignment = Alignment.Center
++            .fillMaxWidth()
++            .background(ImageProvider(R.drawable.widget_tarjeta))
++            .padding(end = 10.dp),
++        verticalAlignment = Alignment.CenterVertically
+     ) {
++        Box(GlanceModifier.width(3.dp).height(36.dp).background(if (partida.gano) Victoria else Derrota)) {}
++        Spacer(GlanceModifier.width(7.dp))
++        MarcoCampeon(partida.icono, partida.campeon, partida.gano, 28)
++        Spacer(GlanceModifier.width(8.dp))
+         Text(
+-            text = if (gano) "V" else "D",
+-            style = TextStyle(color = Texto, fontSize = 10.sp, fontWeight = FontWeight.Bold)
++            "${if (partida.gano) "Victoria" else "Derrota"} · ${partida.campeon}",
++            style = TextStyle(color = Texto, fontSize = 12.sp, fontWeight = FontWeight.Medium),
++            maxLines = 1,
++            modifier = GlanceModifier.defaultWeight()
+         )
++        Column(horizontalAlignment = Alignment.End) {
++            Text(
++                partida.kda,
++                style = TextStyle(
++                    color = if (partida.gano) Victoria else Texto,
++                    fontSize = 12.sp,
++                    fontWeight = FontWeight.Bold
++                )
++            )
++            if (partida.cuando.isNotBlank()) {
++                Text(partida.cuando, style = TextStyle(color = TextoSecundario, fontSize = 10.sp), maxLines = 1)
++            }
++        }
+     }
+ }
++
++/** "Main: Ahri · M7 · 245k" sobre un chip dorado suave. */
++@Composable
++private fun ChipMain(main: MainUi) {
++    Row(
++        modifier = GlanceModifier
++            .background(ImageProvider(R.drawable.widget_main))
++            .padding(horizontal = 8.dp, vertical = 5.dp),
++        verticalAlignment = Alignment.CenterVertically
++    ) {
++        ImagenOInicial(main.icono, main.campeon, Pista, 20.dp, circular = false)
++        Spacer(GlanceModifier.width(6.dp))
++        Text("Main: ", style = TextStyle(color = TextoSecundario, fontSize = 11.sp))
++        Text(main.campeon, style = TextStyle(color = Texto, fontSize = 11.sp, fontWeight = FontWeight.Bold), maxLines = 1)
++        Text(" · M${main.maestria} · ${main.puntos}", style = TextStyle(color = Dorado, fontSize = 11.sp), maxLines = 1)
++    }
++}
++
++@Composable
++private fun PieActualizado(ui: RangoWidgetUi) {
++    Text(
++        text = if (ui.error != null) "Sin actualizar · ${ui.actualizado}" else ui.actualizado,
++        style = TextStyle(color = TextoSecundario, fontSize = 10.sp),
++        maxLines = 1
++    )
++}
+diff --git a/app/src/main/java/ar/com/premates/presentation/widget/RangoWidgetEstado.kt b/app/src/main/java/ar/com/premates/presentation/widget/RangoWidgetEstado.kt
+index 3388fcd..1b8c05a 100644
+--- a/app/src/main/java/ar/com/premates/presentation/widget/RangoWidgetEstado.kt
++++ b/app/src/main/java/ar/com/premates/presentation/widget/RangoWidgetEstado.kt
+@@ -4,6 +4,7 @@ import android.content.Context
+ import androidx.datastore.preferences.core.Preferences
+ import androidx.datastore.preferences.core.stringPreferencesKey
+ import ar.com.premates.domain.model.EstadoResumenRango
++import ar.com.premates.domain.model.ResumenRango
+ import ar.com.premates.presentation.ui.components.RankTier
+ import kotlinx.serialization.Serializable
+ import java.text.SimpleDateFormat
+@@ -12,21 +13,26 @@ import java.util.Locale
+ 
+ /**
+  * Lo que dibuja el widget de rango, ya listo para mostrar (ver [EstadoWidgets]).
++ * Las imágenes van como rutas a archivos que guardó [ImagenesWidget].
+  */
+ @Serializable
+ data class RangoWidgetUi(
+     val tipo: Tipo = Tipo.CARGANDO,
+     val riotId: String = "",
++    val nivel: Int = 0,
++    val iconoPerfil: String? = null,
+     /** Tier de la API (`GOLD`, `UNRANKED`…), para el color del emblema. */
+     val tier: String = "",
++    val emblema: String? = null,
+     /** "Oro II", "Maestro", "Sin clasificar". */
+     val rangoTexto: String = "",
+     val lp: Int = 0,
+     val victorias: Int = 0,
+     val derrotas: Int = 0,
+     val porcentajeVictorias: Int = 0,
+-    /** Últimas partidas, de la más nueva a la más vieja: `true` es victoria. */
+-    val ultimas: List<Boolean> = emptyList(),
++    /** Últimas partidas, de la más nueva a la más vieja. */
++    val partidas: List<PartidaUi> = emptyList(),
++    val main: MainUi? = null,
+     /** Hora de la última actualización buena, "14:35". */
+     val actualizado: String = "",
+     /** Si la última consulta falló: se muestra junto a los datos viejos. */
+@@ -36,8 +42,36 @@ data class RangoWidgetUi(
+     enum class Tipo { CARGANDO, SIN_SESION, SIN_RIOT_ID, DATOS, ERROR }
+ 
+     val tieneDatos: Boolean get() = tipo == Tipo.DATOS
++    val nombre: String get() = riotId.substringBeforeLast('#')
++    val tag: String get() = riotId.substringAfterLast('#', "")
+ }
+ 
++@Serializable
++data class PartidaUi(
++    val campeon: String,
++    val icono: String? = null,
++    val gano: Boolean,
++    val kda: String,
++    val cuando: String
++)
++
++@Serializable
++data class MainUi(
++    val campeon: String,
++    val icono: String? = null,
++    val maestria: Int,
++    /** "245k", "1,2M". */
++    val puntos: String
++)
++
++/** Las rutas de las imágenes ya descargadas, por si alguna falló queda null. */
++internal data class ImagenesRango(
++    val perfil: String? = null,
++    val emblema: String? = null,
++    val partidas: List<String?> = emptyList(),
++    val main: String? = null
++)
++
+ internal object RangoWidgetEstado {
+ 
+     private val CLAVE = stringPreferencesKey("rango_widget_ui")
+@@ -48,13 +82,31 @@ internal object RangoWidgetEstado {
+     suspend fun modificar(context: Context, cambio: (RangoWidgetUi) -> RangoWidgetUi) =
+         EstadoWidgets.modificar(context, RangoWidget(), CLAVE, RangoWidgetUi.serializer(), RangoWidgetUi(), cambio)
+ 
+-    /** Publica el resultado de una consulta. Un error no borra los últimos datos buenos. */
+-    suspend fun publicar(context: Context, estado: EstadoResumenRango, ahora: Date = Date()) =
+-        modificar(context) { anterior -> anterior.con(estado, ahora) }
++    /**
++     * Baja las imágenes y publica el resultado. Un error no borra los últimos datos buenos.
++     */
++    suspend fun publicar(context: Context, estado: EstadoResumenRango, ahora: Date = Date()) {
++        val imagenes = (estado as? EstadoResumenRango.Datos)?.resumen?.let { descargarImagenes(context, it) }
++            ?: ImagenesRango()
++        modificar(context) { anterior -> anterior.con(estado, ahora, imagenes) }
++    }
++
++    private suspend fun descargarImagenes(context: Context, resumen: ResumenRango) = ImagenesRango(
++        perfil = ImagenesWidget.guardar(context, resumen.iconoPerfilUrl, "rango_perfil", ImagenesWidget.Forma.CIRCULO),
++        emblema = ImagenesWidget.guardar(context, resumen.rango.iconoUrl, "rango_emblema", ImagenesWidget.Forma.EMBLEMA),
++        partidas = resumen.ultimasPartidas.mapIndexed { i, partida ->
++            ImagenesWidget.guardar(context, partida.iconoUrl, "rango_partida_$i", ImagenesWidget.Forma.REDONDEADA)
++        },
++        main = ImagenesWidget.guardar(context, resumen.main?.iconoUrl, "rango_main", ImagenesWidget.Forma.REDONDEADA)
++    )
+ }
+ 
+ /** Mezcla el resultado nuevo con lo que ya mostraba el widget. */
+-internal fun RangoWidgetUi.con(estado: EstadoResumenRango, ahora: Date): RangoWidgetUi = when (estado) {
++internal fun RangoWidgetUi.con(
++    estado: EstadoResumenRango,
++    ahora: Date,
++    imagenes: ImagenesRango = ImagenesRango()
++): RangoWidgetUi = when (estado) {
+     EstadoResumenRango.SinSesion -> RangoWidgetUi(tipo = RangoWidgetUi.Tipo.SIN_SESION)
+     EstadoResumenRango.SinRiotId -> RangoWidgetUi(tipo = RangoWidgetUi.Tipo.SIN_RIOT_ID)
+     is EstadoResumenRango.Error ->
+@@ -64,13 +116,19 @@ internal fun RangoWidgetUi.con(estado: EstadoResumenRango, ahora: Date): RangoWi
+         RangoWidgetUi(
+             tipo = RangoWidgetUi.Tipo.DATOS,
+             riotId = riotId,
++            nivel = nivel,
++            iconoPerfil = imagenes.perfil,
+             tier = rango.tier,
++            emblema = imagenes.emblema,
+             rangoTexto = textoRango(rango.tier, rango.division),
+             lp = rango.lp,
+             victorias = rango.victorias,
+             derrotas = rango.derrotas,
+             porcentajeVictorias = rango.porcentajeVictorias,
+-            ultimas = ultimasPartidas,
++            partidas = ultimasPartidas.mapIndexed { i, partida ->
++                PartidaUi(partida.campeon, imagenes.partidas.getOrNull(i), partida.gano, partida.kda, partida.cuando)
++            },
++            main = main?.let { MainUi(it.nombre, imagenes.main, it.nivelMaestria, textoPuntos(it.puntosMaestria)) },
+             actualizado = SimpleDateFormat("HH:mm", Locale.getDefault()).format(ahora)
+         )
+     }
+@@ -93,3 +151,16 @@ internal fun textoRango(tier: String, division: String): String {
+     }
+     return if (division.isBlank()) nombre else "$nombre $division"
+ }
++
++/** Rango tal como viene en una búsqueda ("GOLD II" o "Oro II") → "Oro II". */
++internal fun textoRango(rango: String?): String? {
++    val limpio = rango?.trim()?.takeIf { it.isNotEmpty() } ?: return null
++    return textoRango(limpio.substringBefore(' '), limpio.substringAfter(' ', ""))
++}
++
++/** 245310 → "245k", 1200000 → "1,2M". */
++internal fun textoPuntos(puntos: Int): String = when {
++    puntos >= 1_000_000 -> String.format(Locale("es", "AR"), "%.1fM", puntos / 1_000_000f)
++    puntos >= 1_000 -> "${puntos / 1_000}k"
++    else -> puntos.toString()
++}
+diff --git a/app/src/main/java/ar/com/premates/presentation/widget/WidgetEstilo.kt b/app/src/main/java/ar/com/premates/presentation/widget/WidgetEstilo.kt
+index 7605df0..9034ad6 100644
+--- a/app/src/main/java/ar/com/premates/presentation/widget/WidgetEstilo.kt
++++ b/app/src/main/java/ar/com/premates/presentation/widget/WidgetEstilo.kt
+@@ -14,8 +14,20 @@ import androidx.glance.action.Action
+ import androidx.glance.action.clickable
+ import androidx.glance.appwidget.action.actionRunCallback
+ import androidx.glance.appwidget.action.actionStartActivity
+-import androidx.glance.layout.padding
++import androidx.compose.ui.unit.Dp
++import androidx.compose.ui.unit.sp
++import androidx.glance.background
++import androidx.glance.layout.Alignment
++import androidx.glance.layout.Box
++import androidx.glance.layout.ContentScale
++import androidx.glance.layout.Spacer
++import androidx.glance.layout.fillMaxSize
++import androidx.glance.layout.fillMaxWidth
++import androidx.glance.layout.height
+ import androidx.glance.layout.size
++import androidx.glance.text.FontWeight
++import androidx.glance.text.Text
++import androidx.glance.text.TextStyle
+ import androidx.glance.unit.ColorProvider
+ import ar.com.premates.MainActivity
+ import ar.com.premates.R
+@@ -33,6 +45,9 @@ internal val Derrota = color(Color(0xFF5A5A6E))
+ internal val Texto = color(Color(0xFFE6DEFF))
+ internal val TextoSecundario = color(Color(0xFF9A96A8))
+ internal val Pista = color(Color(0xFF2E2E48))
++internal val Linea = color(Color(0x14FFFFFF))
++internal val DoradoSuave = color(Color(0x26C89B3C))
++internal val AzulSuave = color(Color(0x265B8DD9))
+ 
+ /** Mismos colores que [ar.com.premates.presentation.ui.components.RankBadge]. */
+ internal fun colorTier(tier: String): ColorProvider = color(
+@@ -51,18 +66,94 @@ internal fun colorTier(tier: String): ColorProvider = color(
+     }
+ )
+ 
++/** Color del tier a partir del texto de rango ("GOLD II", "Esmeralda II"). */
++internal fun colorRango(rango: String?): ColorProvider = colorTier(rango.orEmpty().substringBefore(' '))
++
++/** Fondo común: degradé violeta a #1a1a2e con borde dorado (o azul en [R.drawable.widget_fondo_zona]). */
++internal fun GlanceModifier.fondoWidget(drawable: Int = R.drawable.widget_fondo): GlanceModifier =
++    fillMaxSize().background(ImageProvider(drawable))
++
++/**
++ * Una forma (círculo, pastilla, cuadro) teñida de [color] con [contenido] encima.
++ * Se dibuja como imagen de fondo para que funcione en todas las versiones de Android.
++ */
++@Composable
++internal fun FormaTenida(
++    forma: Int,
++    color: ColorProvider,
++    modifier: GlanceModifier = GlanceModifier,
++    contentAlignment: Alignment = Alignment.Center,
++    contenido: @Composable () -> Unit = {}
++) {
++    Box(modifier = modifier, contentAlignment = contentAlignment) {
++        Image(
++            provider = ImageProvider(forma),
++            contentDescription = null,
++            colorFilter = ColorFilter.tint(color),
++            contentScale = ContentScale.FillBounds,
++            modifier = GlanceModifier.fillMaxSize()
++        )
++        contenido()
++    }
++}
++
++/** Imagen guardada por [ImagenesWidget]; si no hay, un círculo de [color] con la inicial. */
++@Composable
++internal fun ImagenOInicial(ruta: String?, texto: String, color: ColorProvider, tamanio: Dp, circular: Boolean = true) {
++    val bitmap = ImagenesWidget.leer(ruta)
++    if (bitmap != null) {
++        Image(
++            provider = ImageProvider(bitmap),
++            contentDescription = null,
++            modifier = GlanceModifier.size(tamanio)
++        )
++    } else {
++        FormaTenida(
++            forma = if (circular) R.drawable.widget_circulo else R.drawable.widget_cuadro,
++            color = color,
++            modifier = GlanceModifier.size(tamanio)
++        ) {
++            Text(
++                text = texto.take(2).uppercase(),
++                style = TextStyle(color = Fondo, fontSize = (tamanio.value * 0.38f).sp, fontWeight = FontWeight.Bold)
++            )
++        }
++    }
++}
++
++/** Título chico en mayúsculas ("ÚLTIMAS PARTIDAS"). */
++@Composable
++internal fun Etiqueta(texto: String, color: ColorProvider = TextoSecundario) {
++    Text(
++        text = texto.uppercase(),
++        style = TextStyle(color = color, fontSize = 10.sp, fontWeight = FontWeight.Medium),
++        maxLines = 1
++    )
++}
++
++/** Línea divisoria tenue. */
++@Composable
++internal fun Separador() {
++    Spacer(GlanceModifier.height(8.dp))
++    Box(GlanceModifier.fillMaxWidth().height(1.dp).background(Linea)) {}
++    Spacer(GlanceModifier.height(8.dp))
++}
++
+ /** Botón de recargar: pide una actualización de todos los widgets. */
+ @Composable
+ internal fun BotonActualizar(actualizando: Boolean = false) {
+-    Image(
+-        provider = ImageProvider(R.drawable.ic_widget_actualizar),
+-        contentDescription = if (actualizando) "Actualizando" else "Actualizar",
+-        colorFilter = ColorFilter.tint(if (actualizando) TextoSecundario else Dorado),
+-        modifier = GlanceModifier
+-            .size(28.dp)
+-            .padding(4.dp)
+-            .clickable(actionRunCallback<ActualizarWidgetsAction>())
+-    )
++    FormaTenida(
++        forma = R.drawable.widget_circulo,
++        color = DoradoSuave,
++        modifier = GlanceModifier.size(28.dp).clickable(actionRunCallback<ActualizarWidgetsAction>())
++    ) {
++        Image(
++            provider = ImageProvider(R.drawable.ic_widget_actualizar),
++            contentDescription = if (actualizando) "Actualizando" else "Actualizar",
++            colorFilter = ColorFilter.tint(if (actualizando) TextoSecundario else Dorado),
++            modifier = GlanceModifier.size(16.dp)
++        )
++    }
+ }
+ 
+ // ── A qué pantalla de la app lleva cada toque ────────────────────────────────
+diff --git a/app/src/main/java/ar/com/premates/presentation/widget/ZonaWidget.kt b/app/src/main/java/ar/com/premates/presentation/widget/ZonaWidget.kt
+index cb8a507..d9d3ddc 100644
+--- a/app/src/main/java/ar/com/premates/presentation/widget/ZonaWidget.kt
++++ b/app/src/main/java/ar/com/premates/presentation/widget/ZonaWidget.kt
+@@ -7,29 +7,33 @@ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
+ import androidx.datastore.preferences.core.Preferences
+ import androidx.datastore.preferences.core.stringPreferencesKey
++import androidx.glance.ColorFilter
+ import androidx.glance.GlanceId
+ import androidx.glance.GlanceModifier
++import androidx.glance.Image
++import androidx.glance.ImageProvider
+ import androidx.glance.LocalContext
++import androidx.glance.LocalSize
+ import androidx.glance.action.clickable
+ import androidx.glance.appwidget.GlanceAppWidget
+ import androidx.glance.appwidget.SizeMode
+-import androidx.glance.appwidget.cornerRadius
+ import androidx.glance.appwidget.provideContent
+-import androidx.glance.background
+ import androidx.glance.currentState
+ import androidx.glance.layout.Alignment
+ import androidx.glance.layout.Column
+ import androidx.glance.layout.Row
+ import androidx.glance.layout.Spacer
+-import androidx.glance.layout.fillMaxSize
+ import androidx.glance.layout.fillMaxWidth
+ import androidx.glance.layout.height
+ import androidx.glance.layout.padding
++import androidx.glance.layout.size
++import androidx.glance.layout.width
+ import androidx.glance.state.GlanceStateDefinition
+ import androidx.glance.state.PreferencesGlanceStateDefinition
+ import androidx.glance.text.FontWeight
+ import androidx.glance.text.Text
+ import androidx.glance.text.TextStyle
++import ar.com.premates.R
+ import ar.com.premates.domain.model.EstadoResumenZona
+ import kotlinx.serialization.Serializable
+ import java.text.SimpleDateFormat
+@@ -38,20 +42,31 @@ import java.util.Locale
+ 
+ /**
+  * Widget de zona: si la geofence dice que estás en una zona, cuántos jugadores más
+- * hay ahí. Se actualiza al entrar o salir de la zona y cuando llega alguien.
+- * Tocarlo abre la pestaña Cerca.
++ * hay ahí y quiénes son. Se actualiza al entrar o salir de la zona y cuando llega
++ * alguien. Tocarlo abre la pestaña Cerca.
+  */
+ class ZonaWidget : GlanceAppWidget() {
+ 
+     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
+ 
+-    override val sizeMode = SizeMode.Responsive(setOf(DpSize(110.dp, 48.dp), DpSize(180.dp, 110.dp)))
++    override val sizeMode = SizeMode.Responsive(setOf(CHICO, MEDIANO, GRANDE))
+ 
+     override suspend fun provideGlance(context: Context, id: GlanceId) {
+         provideContent {
+             ZonaWidgetContenido(ZonaWidgetEstado.leer(currentState<Preferences>()))
+         }
+     }
++
++    companion object {
++        val CHICO = DpSize(110.dp, 48.dp)
++        val MEDIANO = DpSize(110.dp, 130.dp)
++        val GRANDE = DpSize(180.dp, 240.dp)
++    }
++}
++
++@Serializable
++data class JugadorUi(val riotId: String, val verificado: Boolean) {
++    val nombre: String get() = riotId.substringBeforeLast('#')
+ }
+ 
+ @Serializable
+@@ -61,7 +76,9 @@ data class ZonaWidgetUi(
+     val categoria: String = "",
+     /** Otros jugadores en la zona; null si no se pudo contar. */
+     val otros: Int? = null,
+-    val zonasDisponibles: Int = 0,
++    val jugadores: List<JugadorUi> = emptyList(),
++    /** Nombres de las zonas, para cuando no estás en ninguna. */
++    val zonas: List<String> = emptyList(),
+     val actualizado: String = "",
+     val actualizando: Boolean = false
+ ) {
+@@ -72,12 +89,13 @@ internal fun EstadoResumenZona.aUi(ahora: Date): ZonaWidgetUi {
+     val hora = SimpleDateFormat("HH:mm", Locale.getDefault()).format(ahora)
+     return when (this) {
+         is EstadoResumenZona.FueraDeZona ->
+-            ZonaWidgetUi(tipo = ZonaWidgetUi.Tipo.FUERA, zonasDisponibles = zonasDisponibles, actualizado = hora)
++            ZonaWidgetUi(tipo = ZonaWidgetUi.Tipo.FUERA, zonas = zonas.map { it.nombre }, actualizado = hora)
+         is EstadoResumenZona.EnZona -> ZonaWidgetUi(
+             tipo = ZonaWidgetUi.Tipo.EN_ZONA,
+             zona = zona.nombre,
+             categoria = zona.categoria,
+             otros = otros,
++            jugadores = jugadores.map { JugadorUi(it.riotId, it.riotVerificado) },
+             actualizado = hora
+         )
+     }
+@@ -107,59 +125,171 @@ internal object ZonaWidgetEstado {
+ @Composable
+ private fun ZonaWidgetContenido(ui: ZonaWidgetUi) {
+     val context = LocalContext.current
++    val tamanio = LocalSize.current
++    val enZona = ui.tipo == ZonaWidgetUi.Tipo.EN_ZONA
+     Column(
+         modifier = GlanceModifier
+-            .fillMaxSize()
+-            .background(Fondo)
+-            .cornerRadius(16.dp)
+-            .padding(horizontal = 12.dp, vertical = 10.dp)
++            .fondoWidget(if (enZona) R.drawable.widget_fondo_zona else R.drawable.widget_fondo)
++            .padding(horizontal = 14.dp, vertical = 12.dp)
+             .clickable(abrirEnApp(context, DestinoWidget.Cerca)),
+         verticalAlignment = Alignment.CenterVertically
+     ) {
+-        Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
++        if (tamanio.height < ZonaWidget.MEDIANO.height) {
++            ZonaChica(ui)
++            return@Column
++        }
++        Encabezado(ui)
++        Spacer(GlanceModifier.height(8.dp))
++        when (ui.tipo) {
++            ZonaWidgetUi.Tipo.CARGANDO ->
++                Text("Buscando tu zona…", style = TextStyle(color = Texto, fontSize = 14.sp))
++            ZonaWidgetUi.Tipo.FUERA -> Fuera(ui, grande = tamanio.height >= ZonaWidget.GRANDE.height)
++            ZonaWidgetUi.Tipo.EN_ZONA -> Dentro(ui, grande = tamanio.height >= ZonaWidget.GRANDE.height)
++        }
++    }
++}
++
++/** 2×1: el número grande y la zona. */
++@Composable
++private fun ZonaChica(ui: ZonaWidgetUi) {
++    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
++        if (ui.tipo == ZonaWidgetUi.Tipo.EN_ZONA) {
+             Text(
+-                text = when (ui.tipo) {
+-                    ZonaWidgetUi.Tipo.EN_ZONA -> ui.categoria.ifBlank { "Estás en la zona" }
+-                    else -> "Mi zona"
+-                },
+-                style = TextStyle(color = TextoSecundario, fontSize = 11.sp),
+-                maxLines = 1,
+-                modifier = GlanceModifier.defaultWeight()
++                ui.otros?.toString() ?: "?",
++                style = TextStyle(color = Victoria, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+             )
+-            BotonActualizar(ui.actualizando)
++            Spacer(GlanceModifier.width(8.dp))
++            Column(modifier = GlanceModifier.defaultWeight()) {
++                Text(ui.zona, style = TextStyle(color = Dorado, fontSize = 13.sp, fontWeight = FontWeight.Bold), maxLines = 1)
++                Text("jugando cerca", style = TextStyle(color = TextoSecundario, fontSize = 11.sp), maxLines = 1)
++            }
++        } else {
++            IconoUbicacion(TextoSecundario)
++            Spacer(GlanceModifier.width(8.dp))
++            Text("Fuera de zona", style = TextStyle(color = Texto, fontSize = 13.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+         }
+-        when (ui.tipo) {
+-            ZonaWidgetUi.Tipo.CARGANDO -> Text("Buscando tu zona…", style = TextStyle(color = Texto, fontSize = 13.sp))
+-            ZonaWidgetUi.Tipo.FUERA -> {
+-                Text(
+-                    text = "No estás en ninguna zona",
+-                    style = TextStyle(color = Texto, fontSize = 15.sp, fontWeight = FontWeight.Bold),
+-                    maxLines = 2
+-                )
+-                Spacer(GlanceModifier.height(2.dp))
+-                Text(
+-                    text = "Hay ${ui.zonasDisponibles} zonas para encontrar jugadores",
+-                    style = TextStyle(color = TextoSecundario, fontSize = 12.sp),
+-                    maxLines = 2
+-                )
++    }
++}
++
++@Composable
++private fun Encabezado(ui: ZonaWidgetUi) {
++    val enZona = ui.tipo == ZonaWidgetUi.Tipo.EN_ZONA
++    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
++        IconoUbicacion(if (enZona) Victoria else TextoSecundario)
++        Spacer(GlanceModifier.width(6.dp))
++        Etiqueta(if (enZona) ui.categoria.ifBlank { "Zona" } else "Mi zona")
++        Spacer(GlanceModifier.defaultWeight())
++        if (enZona) {
++            FormaTenida(R.drawable.widget_pastilla, AzulSuave, GlanceModifier.padding(horizontal = 8.dp, vertical = 3.dp)) {
++                Row(verticalAlignment = Alignment.CenterVertically) {
++                    FormaTenida(R.drawable.widget_circulo, Victoria, GlanceModifier.size(7.dp))
++                    Spacer(GlanceModifier.width(5.dp))
++                    Text("EN LA ZONA", style = TextStyle(color = Victoria, fontSize = 10.sp, fontWeight = FontWeight.Bold))
++                }
+             }
+-            ZonaWidgetUi.Tipo.EN_ZONA -> {
+-                Text(
+-                    text = ui.zona,
+-                    style = TextStyle(color = Dorado, fontSize = 16.sp, fontWeight = FontWeight.Bold),
+-                    maxLines = 1
+-                )
+-                Spacer(GlanceModifier.height(2.dp))
++        } else {
++            BotonActualizar(ui.actualizando)
++        }
++    }
++}
++
++@Composable
++private fun Dentro(ui: ZonaWidgetUi, grande: Boolean) {
++    Text(ui.zona, style = TextStyle(color = Dorado, fontSize = 18.sp, fontWeight = FontWeight.Bold), maxLines = 1)
++    Spacer(GlanceModifier.height(6.dp))
++    Row(verticalAlignment = Alignment.CenterVertically) {
++        if (ui.otros != null) {
++            Text(ui.otros.toString(), style = TextStyle(color = Victoria, fontSize = 38.sp, fontWeight = FontWeight.Bold))
++            Spacer(GlanceModifier.width(8.dp))
++            Column {
+                 Text(
+-                    text = textoOtros(ui.otros),
+-                    style = TextStyle(
+-                        color = if ((ui.otros ?: 0) > 0) Victoria else TextoSecundario,
+-                        fontSize = 13.sp,
+-                        fontWeight = FontWeight.Medium
+-                    ),
+-                    maxLines = 1
++                    if (ui.otros == 1) "jugador más" else "jugadores más",
++                    style = TextStyle(color = Texto, fontSize = 13.sp)
+                 )
++                Text("activos ahora", style = TextStyle(color = TextoSecundario, fontSize = 11.sp))
+             }
++        } else {
++            Text(textoOtros(null), style = TextStyle(color = TextoSecundario, fontSize = 13.sp), maxLines = 2)
++        }
++    }
++    if (grande && ui.jugadores.isNotEmpty()) {
++        Separador()
++        ui.jugadores.forEach { jugador ->
++            FilaJugador(jugador)
++            Spacer(GlanceModifier.height(5.dp))
++        }
++        val resto = (ui.otros ?: 0) - ui.jugadores.size
++        if (resto > 0) {
++            Text("y $resto más", style = TextStyle(color = TextoSecundario, fontSize = 11.sp))
++        }
++    }
++    Spacer(GlanceModifier.height(6.dp))
++    Text(
++        "Tocá para ver la zona · ${ui.actualizado}",
++        style = TextStyle(color = TextoSecundario, fontSize = 10.sp),
++        maxLines = 1
++    )
++}
++
++@Composable
++private fun FilaJugador(jugador: JugadorUi) {
++    Row(verticalAlignment = Alignment.CenterVertically) {
++        FormaTenida(
++            R.drawable.widget_circulo,
++            if (jugador.verificado) Dorado else Victoria,
++            GlanceModifier.size(22.dp)
++        ) {
++            Text(
++                jugador.nombre.take(1).uppercase(),
++                style = TextStyle(color = Fondo, fontSize = 10.sp, fontWeight = FontWeight.Bold)
++            )
++        }
++        Spacer(GlanceModifier.width(8.dp))
++        Text(jugador.nombre, style = TextStyle(color = Texto, fontSize = 12.sp), maxLines = 1)
++        if (jugador.verificado) {
++            Spacer(GlanceModifier.width(4.dp))
++            Image(
++                provider = ImageProvider(R.drawable.ic_widget_verificado),
++                contentDescription = "Verificado",
++                colorFilter = ColorFilter.tint(Victoria),
++                modifier = GlanceModifier.size(13.dp)
++            )
+         }
+     }
+ }
++
++@Composable
++private fun Fuera(ui: ZonaWidgetUi, grande: Boolean) {
++    Text(
++        "No estás en ninguna zona",
++        style = TextStyle(color = Texto, fontSize = 15.sp, fontWeight = FontWeight.Bold),
++        maxLines = 2
++    )
++    Spacer(GlanceModifier.height(3.dp))
++    Text(
++        "Entrá a una para ver quién juega cerca.",
++        style = TextStyle(color = TextoSecundario, fontSize = 11.sp),
++        maxLines = 2
++    )
++    if (grande && ui.zonas.isNotEmpty()) {
++        Separador()
++        Etiqueta(if (ui.zonas.size == 1) "1 zona" else "${ui.zonas.size} zonas")
++        Spacer(GlanceModifier.height(4.dp))
++        ui.zonas.take(2).forEach {
++            Text("• $it", style = TextStyle(color = Texto, fontSize = 12.sp), maxLines = 1)
++        }
++        if (ui.zonas.size > 2) {
++            Text("y ${ui.zonas.size - 2} más", style = TextStyle(color = TextoSecundario, fontSize = 11.sp))
++        }
++    }
++}
++
++@Composable
++private fun IconoUbicacion(color: androidx.glance.unit.ColorProvider) {
++    Image(
++        provider = ImageProvider(R.drawable.ic_widget_ubicacion),
++        contentDescription = null,
++        colorFilter = ColorFilter.tint(color),
++        modifier = GlanceModifier.size(16.dp)
++    )
++}
+diff --git a/app/src/main/res/drawable/ic_widget_ubicacion.xml b/app/src/main/res/drawable/ic_widget_ubicacion.xml
+new file mode 100644
+index 0000000..bf6cdc4
+--- /dev/null
++++ b/app/src/main/res/drawable/ic_widget_ubicacion.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Ícono "place" de Material para el widget de zona. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M12,2C8.13,2 5,5.13 5,9c0,5.25 7,13 7,13s7,-7.75 7,-13c0,-3.87 -3.13,-7 -7,-7zM12,11.5c-1.38,0 -2.5,-1.12 -2.5,-2.5s1.12,-2.5 2.5,-2.5 2.5,1.12 2.5,2.5 -1.12,2.5 -2.5,2.5z" />
++</vector>
+diff --git a/app/src/main/res/drawable/ic_widget_verificado.xml b/app/src/main/res/drawable/ic_widget_verificado.xml
+new file mode 100644
+index 0000000..d0c5803
+--- /dev/null
++++ b/app/src/main/res/drawable/ic_widget_verificado.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Ícono "verified" de Material: Riot ID verificado (HU-19). -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M23,12l-2.44,-2.79l0.34,-3.69l-3.61,-0.82L15.4,1.5L12,2.96L8.6,1.5L6.71,4.69L3.1,5.5L3.44,9.2L1,12l2.44,2.79l-0.34,3.7l3.61,0.82L8.6,22.5l3.4,-1.47l3.4,1.46l1.89,-3.19l3.61,-0.82l-0.34,-3.69L23,12zM10.09,16.72l-3.8,-3.81l1.48,-1.48l2.32,2.33l5.85,-5.87l1.48,1.48L10.09,16.72z" />
++</vector>
+diff --git a/app/src/main/res/drawable/widget_busqueda.xml b/app/src/main/res/drawable/widget_busqueda.xml
+new file mode 100644
+index 0000000..cc093f7
+--- /dev/null
++++ b/app/src/main/res/drawable/widget_busqueda.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Barra de búsqueda del widget. -->
++<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
++    <solid android:color="#FF12122A" />
++    <stroke android:width="1dp" android:color="#8CC89B3C" />
++    <corners android:radius="22dp" />
++</shape>
+diff --git a/app/src/main/res/drawable/widget_circulo.xml b/app/src/main/res/drawable/widget_circulo.xml
+new file mode 100644
+index 0000000..8615ccd
+--- /dev/null
++++ b/app/src/main/res/drawable/widget_circulo.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Círculo blanco que se tiñe desde Glance (iniciales, puntos de color). -->
++<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
++    <solid android:color="#FFFFFFFF" />
++</shape>
+diff --git a/app/src/main/res/drawable/widget_cuadro.xml b/app/src/main/res/drawable/widget_cuadro.xml
+new file mode 100644
+index 0000000..0c4025a
+--- /dev/null
++++ b/app/src/main/res/drawable/widget_cuadro.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Cuadro redondeado blanco que se tiñe desde Glance (marco de campeón). -->
++<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
++    <solid android:color="#FFFFFFFF" />
++    <corners android:radius="9dp" />
++</shape>
+diff --git a/app/src/main/res/drawable/widget_fondo.xml b/app/src/main/res/drawable/widget_fondo.xml
+new file mode 100644
+index 0000000..6e3b659
+--- /dev/null
++++ b/app/src/main/res/drawable/widget_fondo.xml
+@@ -0,0 +1,12 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Fondo de los widgets: degradé violeta a #1a1a2e con borde dorado. -->
++<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
++    <gradient
++        android:angle="315"
++        android:startColor="#FF26264A"
++        android:centerColor="#FF1A1A2E"
++        android:endColor="#FF141426"
++        android:type="linear" />
++    <stroke android:width="1dp" android:color="#73C89B3C" />
++    <corners android:radius="22dp" />
++</shape>
+diff --git a/app/src/main/res/drawable/widget_fondo_zona.xml b/app/src/main/res/drawable/widget_fondo_zona.xml
+new file mode 100644
+index 0000000..2d0fe69
+--- /dev/null
++++ b/app/src/main/res/drawable/widget_fondo_zona.xml
+@@ -0,0 +1,12 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Fondo del widget de zona cuando estás adentro: borde azul. -->
++<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
++    <gradient
++        android:angle="315"
++        android:startColor="#FF26264A"
++        android:centerColor="#FF1A1A2E"
++        android:endColor="#FF141426"
++        android:type="linear" />
++    <stroke android:width="1dp" android:color="#B35B8DD9" />
++    <corners android:radius="22dp" />
++</shape>
+diff --git a/app/src/main/res/drawable/widget_main.xml b/app/src/main/res/drawable/widget_main.xml
+new file mode 100644
+index 0000000..fb1f5fa
+--- /dev/null
++++ b/app/src/main/res/drawable/widget_main.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Chip del campeón main: dorado suave. -->
++<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
++    <solid android:color="#14C89B3C" />
++    <stroke android:width="1dp" android:color="#40C89B3C" />
++    <corners android:radius="10dp" />
++</shape>
+diff --git a/app/src/main/res/drawable/widget_pastilla.xml b/app/src/main/res/drawable/widget_pastilla.xml
+new file mode 100644
+index 0000000..1e398dc
+--- /dev/null
++++ b/app/src/main/res/drawable/widget_pastilla.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Pastilla redondeada genérica (región, nivel, "en la zona"); se tiñe desde Glance. -->
++<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
++    <solid android:color="#FFFFFFFF" />
++    <corners android:radius="12dp" />
++</shape>
+diff --git a/app/src/main/res/drawable/widget_tarjeta.xml b/app/src/main/res/drawable/widget_tarjeta.xml
+new file mode 100644
+index 0000000..3fb0b0d
+--- /dev/null
++++ b/app/src/main/res/drawable/widget_tarjeta.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Fila o tarjeta dentro de un widget (partida, jugador, visto hace poco). -->
++<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
++    <solid android:color="#0FFFFFFF" />
++    <corners android:radius="10dp" />
++</shape>
+diff --git a/app/src/main/res/xml/buscar_widget_info.xml b/app/src/main/res/xml/buscar_widget_info.xml
+index 4860486..6bf94c0 100644
+--- a/app/src/main/res/xml/buscar_widget_info.xml
++++ b/app/src/main/res/xml/buscar_widget_info.xml
+@@ -4,11 +4,11 @@
+     android:description="@string/widget_buscar_descripcion"
+     android:initialLayout="@layout/glance_default_loading_layout"
+     android:minWidth="250dp"
+-    android:minHeight="110dp"
++    android:minHeight="180dp"
+     android:minResizeWidth="180dp"
+     android:minResizeHeight="48dp"
+     android:targetCellWidth="4"
+-    android:targetCellHeight="2"
++    android:targetCellHeight="3"
+     android:resizeMode="horizontal|vertical"
+     android:updatePeriodMillis="0"
+     android:widgetCategory="home_screen" />
+diff --git a/app/src/main/res/xml/rango_widget_info.xml b/app/src/main/res/xml/rango_widget_info.xml
+index a4e48ad..969fa7f 100644
+--- a/app/src/main/res/xml/rango_widget_info.xml
++++ b/app/src/main/res/xml/rango_widget_info.xml
+@@ -4,12 +4,12 @@
+ <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+     android:description="@string/widget_rango_descripcion"
+     android:initialLayout="@layout/glance_default_loading_layout"
+-    android:minWidth="180dp"
+-    android:minHeight="110dp"
++    android:minWidth="250dp"
++    android:minHeight="180dp"
+     android:minResizeWidth="110dp"
+     android:minResizeHeight="48dp"
+-    android:targetCellWidth="3"
+-    android:targetCellHeight="2"
++    android:targetCellWidth="4"
++    android:targetCellHeight="3"
+     android:resizeMode="horizontal|vertical"
+     android:updatePeriodMillis="0"
+     android:widgetCategory="home_screen" />
+diff --git a/app/src/main/res/xml/zona_widget_info.xml b/app/src/main/res/xml/zona_widget_info.xml
+index b5e33d8..619e992 100644
+--- a/app/src/main/res/xml/zona_widget_info.xml
++++ b/app/src/main/res/xml/zona_widget_info.xml
+@@ -4,11 +4,11 @@
+     android:description="@string/widget_zona_descripcion"
+     android:initialLayout="@layout/glance_default_loading_layout"
+     android:minWidth="180dp"
+-    android:minHeight="110dp"
++    android:minHeight="180dp"
+     android:minResizeWidth="110dp"
+     android:minResizeHeight="48dp"
+-    android:targetCellWidth="2"
+-    android:targetCellHeight="2"
++    android:targetCellWidth="3"
++    android:targetCellHeight="3"
+     android:resizeMode="horizontal|vertical"
+     android:updatePeriodMillis="0"
+     android:widgetCategory="home_screen" />
+diff --git a/app/src/test/java/ar/com/premates/domain/ObtenerResumenRangoUseCaseTest.kt b/app/src/test/java/ar/com/premates/domain/ObtenerResumenRangoUseCaseTest.kt
+index 13da886..2783286 100644
+--- a/app/src/test/java/ar/com/premates/domain/ObtenerResumenRangoUseCaseTest.kt
++++ b/app/src/test/java/ar/com/premates/domain/ObtenerResumenRangoUseCaseTest.kt
+@@ -1,6 +1,7 @@
+ package ar.com.premates.domain
+ 
+ import ar.com.premates.domain.model.BusquedaReciente
++import ar.com.premates.domain.model.CampeonMain
+ import ar.com.premates.domain.model.ErrorApp
+ import ar.com.premates.domain.model.EstadoResumenRango
+ import ar.com.premates.domain.model.Partida
+@@ -11,8 +12,10 @@ import ar.com.premates.domain.repository.BuscadorRepository
+ import ar.com.premates.domain.repository.PerfilRepository
+ import ar.com.premates.domain.repository.SesionRepository
+ import ar.com.premates.domain.usecase.ObtenerResumenRangoUseCase
++import ar.com.premates.presentation.widget.ImagenesRango
+ import ar.com.premates.presentation.widget.RangoWidgetUi
+ import ar.com.premates.presentation.widget.con
++import ar.com.premates.presentation.widget.textoPuntos
+ import ar.com.premates.presentation.widget.textoRango
+ import kotlinx.coroutines.test.runTest
+ import org.junit.Assert.assertEquals
+@@ -64,13 +67,16 @@ class ObtenerResumenRangoUseCaseTest {
+         val estado = obtener() as EstadoResumenRango.Datos
+         assertEquals("Faker Arg" to "LAS", consultado)
+         assertEquals("GOLD", estado.resumen.rango.tier)
+-        assertEquals(listOf(true, false, true), estado.resumen.ultimasPartidas)
++        assertEquals(listOf(true, false, true), estado.resumen.ultimasPartidas.map { it.gano })
++        assertEquals("1/1/1", estado.resumen.ultimasPartidas.first().kda)
++        assertEquals(300, estado.resumen.nivel)
++        assertEquals("Ahri", estado.resumen.main?.nombre)
+     }
+ 
+     @Test fun siFallaElHistorialIgualMuestraElRango() = runTest {
+         historial = Result.failure(ErrorApp.SinConexion())
+         val estado = obtener() as EstadoResumenRango.Datos
+-        assertEquals(emptyList<Boolean>(), estado.resumen.ultimasPartidas)
++        assertEquals(0, estado.resumen.ultimasPartidas.size)
+     }
+ 
+     @Test fun siFallaElPerfilDevuelveElMensajeGenerico() = runTest {
+@@ -86,7 +92,22 @@ class ObtenerResumenRangoUseCaseTest {
+         assertEquals("sin red", conError.error)
+     }
+ 
++    @Test fun elWidgetUsaLasImagenesDescargadas() = runTest {
++        val ui = RangoWidgetUi().con(
++            obtener(), Date(),
++            ImagenesRango(emblema = "/emblema.png", partidas = listOf("/ahri.png")),
++        )
++        assertEquals("/emblema.png", ui.emblema)
++        assertEquals("/ahri.png", ui.partidas[0].icono)
++        assertNull(ui.partidas[1].icono)
++        assertEquals("245k", ui.main?.puntos)
++    }
++
+     @Test fun textoDelRango() {
++        assertEquals("Esmeralda II", textoRango("Esmeralda II"))
++        assertEquals("Oro IV", textoRango("GOLD IV"))
++        assertNull(textoRango(""))
++        assertEquals("950", textoPuntos(950))
+         assertEquals("Oro II", textoRango("GOLD", "II"))
+         assertEquals("Maestro", textoRango("MASTER", "I"))
+         assertEquals("Sin clasificar", textoRango("UNRANKED", ""))
+@@ -95,7 +116,10 @@ class ObtenerResumenRangoUseCaseTest {
+     private fun perfil() = Perfil(
+         nombre = "Faker Arg", tag = "LAS", nivel = 300, iconoPerfil = "",
+         rangoSolo = RangoCompetitivo("GOLD", "II", 45, 31, 19, ""),
+-        campeones = emptyList()
++        campeones = listOf(
++            CampeonMain("Lux", "LX", 0, 5, 80_000),
++            CampeonMain("Ahri", "AH", 0, 7, 245_310)
++        )
+     )
+ 
+     private fun partida(resultado: String) = Partida(
+diff --git a/app/src/test/java/ar/com/premates/domain/ObtenerResumenZonaUseCaseTest.kt b/app/src/test/java/ar/com/premates/domain/ObtenerResumenZonaUseCaseTest.kt
+index 6bb9a32..5060b17 100644
+--- a/app/src/test/java/ar/com/premates/domain/ObtenerResumenZonaUseCaseTest.kt
++++ b/app/src/test/java/ar/com/premates/domain/ObtenerResumenZonaUseCaseTest.kt
+@@ -1,8 +1,11 @@
+ package ar.com.premates.domain
+ 
+ import ar.com.premates.domain.model.EstadoResumenZona
++import ar.com.premates.domain.model.PerfilJugadorZona
++import ar.com.premates.domain.model.PresenciaEnZona
+ import ar.com.premates.domain.usecase.ContarJugadoresEnZonaUseCase
+ import ar.com.premates.domain.usecase.ContarOtrosEnZonaUseCase
++import ar.com.premates.domain.usecase.ObservarJugadoresEnZonaUseCase
+ import ar.com.premates.domain.usecase.ObtenerResumenZonaUseCase
+ import ar.com.premates.presentation.widget.ZonaWidgetUi
+ import ar.com.premates.presentation.widget.aUi
+@@ -14,38 +17,57 @@ import java.util.Date
+ 
+ class ObtenerResumenZonaUseCaseTest {
+ 
++    private val ahora = 1_000_000_000L
+     private val presencia = FakePresenciaRepository()
+     private val remota = FakePresenciaRemota()
++    private val jugadores = FakeJugadoresZona()
+     private val obtener = ObtenerResumenZonaUseCase(
+         presencia,
+         FakeZonasRepository(),
+-        ContarOtrosEnZonaUseCase(ContarJugadoresEnZonaUseCase(remota), presencia)
++        ObservarJugadoresEnZonaUseCase(jugadores, FakeSesion(uid = "yo"), reloj = { ahora }),
++        ContarOtrosEnZonaUseCase(ContarJugadoresEnZonaUseCase(remota), presencia),
++        maximoNombres = 2
+     )
+ 
+-    @Test fun fueraDeZonaNoConsultaFirestore() = runTest {
+-        assertEquals(EstadoResumenZona.FueraDeZona(zonasDisponibles = 1), obtener())
++    @Test fun fueraDeZonaListaLasZonasSinConsultarFirestore() = runTest {
++        assertEquals(EstadoResumenZona.FueraDeZona(listOf(SEDE)), obtener())
++        assertEquals(0, jugadores.consultas.size)
+         assertEquals(0, remota.conteos.size)
+     }
+ 
+-    @Test fun enZonaCuentaALosOtrosSinContarme() = runTest {
++    @Test fun enZonaNombraALosOtrosSinIncluirme() = runTest {
+         presencia.marcarDentro(SEDE.id)
+-        presencia.marcarPublicada(SEDE.id)
+-        remota.totalEnZona = 4
+-        assertEquals(EstadoResumenZona.EnZona(SEDE, otros = 3), obtener())
++        jugadores.presencias.value = Result.success(
++            listOf("yo", "a", "b", "c").map { PresenciaEnZona(it, ultimaActividad = ahora, ultimaEntrada = ahora) }
++        )
++        jugadores.perfil("a", "Ana#LAS")
++        jugadores.perfil("b", "Beto#LAS")
++        jugadores.perfil("c", "Caro#LAS")
++
++        val estado = obtener() as EstadoResumenZona.EnZona
++        assertEquals(3, estado.otros)
++        assertEquals(2, estado.jugadores.size)
++        assertEquals(false, estado.jugadores.any { it.uid == "yo" })
+     }
+ 
+-    @Test fun sinRedSigueMostrandoLaZona() = runTest {
++    @Test fun siFallaLaListaCaeAlConteo() = runTest {
+         presencia.marcarDentro(SEDE.id)
+-        remota.errorConteo = Exception("sin red")
+-        val estado = obtener() as EstadoResumenZona.EnZona
+-        assertEquals(null, estado.otros)
+-        assertEquals("Sede Trelew", estado.aUi(Date()).zona)
++        presencia.marcarPublicada(SEDE.id)
++        jugadores.presencias.value = Result.failure(Exception("sin red"))
++        remota.totalEnZona = 4
++        assertEquals(EstadoResumenZona.EnZona(SEDE, otros = 3), obtener())
+     }
+ 
+     @Test fun textosDelWidget() {
+         assertEquals("Nadie más por ahora", textoOtros(0))
+         assertEquals("1 jugador más", textoOtros(1))
+         assertEquals("3 jugadores más", textoOtros(3))
+-        assertEquals(ZonaWidgetUi.Tipo.FUERA, EstadoResumenZona.FueraDeZona(4).aUi(Date()).tipo)
++        val fuera = EstadoResumenZona.FueraDeZona(listOf(SEDE)).aUi(Date())
++        assertEquals(ZonaWidgetUi.Tipo.FUERA, fuera.tipo)
++        assertEquals(listOf("Sede Trelew"), fuera.zonas)
++        val dentro = EstadoResumenZona.EnZona(SEDE, 1, listOf(PerfilJugadorZona("a", "Ana#LAS", null, riotVerificado = true)))
++            .aUi(Date())
++        assertEquals("Ana", dentro.jugadores.single().nombre)
++        assertEquals(true, dentro.jugadores.single().verificado)
+     }
+ }
+diff --git a/app/src/test/java/ar/com/premates/domain/ObtenerVistosRecientesUseCaseTest.kt b/app/src/test/java/ar/com/premates/domain/ObtenerVistosRecientesUseCaseTest.kt
+new file mode 100644
+index 0000000..30ced94
+--- /dev/null
++++ b/app/src/test/java/ar/com/premates/domain/ObtenerVistosRecientesUseCaseTest.kt
+@@ -0,0 +1,39 @@
++package ar.com.premates.domain
++
++import ar.com.premates.domain.model.BusquedaReciente
++import ar.com.premates.domain.model.Partida
++import ar.com.premates.domain.model.Perfil
++import ar.com.premates.domain.model.VistoReciente
++import ar.com.premates.domain.repository.BuscadorRepository
++import ar.com.premates.domain.repository.VistosRecientesRepository
++import ar.com.premates.domain.usecase.ObtenerVistosRecientesUseCase
++import ar.com.premates.presentation.widget.aUi
++import kotlinx.coroutines.test.runTest
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++class ObtenerVistosRecientesUseCaseTest {
++
++    private val vistos = object : VistosRecientesRepository {
++        override fun registrar(riotId: String) = Unit
++        override fun obtener() = listOf("MartínVI#LAS", "NoExiste#LAS")
++    }
++    private val buscador = object : BuscadorRepository {
++        override suspend fun obtenerRecientes() = emptyList<BusquedaReciente>()
++        override suspend fun buscarJugador(nombre: String, tag: String): Result<BusquedaReciente> =
++            if (nombre == "MartínVI") Result.success(BusquedaReciente(nombre, tag, "EMERALD II", 187, 0))
++            else Result.failure(Exception("404"))
++        override suspend fun obtenerPerfilCompleto(nombre: String, tag: String): Result<Perfil> = error("unused")
++        override suspend fun obtenerHistorial(nombre: String, tag: String, start: Int, count: Int): Result<List<Partida>> = error("unused")
++    }
++
++    @Test fun sumaRangoYNivelYNoPierdeLosQueFallan() = runTest {
++        val resultado = ObtenerVistosRecientesUseCase(vistos, buscador)()
++        assertEquals(
++            listOf(VistoReciente("MartínVI#LAS", "EMERALD II", 187), VistoReciente("NoExiste#LAS")),
++            resultado
++        )
++        assertEquals("Esmeralda II", resultado[0].aUi().rango)
++        assertEquals(null, resultado[1].aUi().rango)
++    }
++}
+-- 
+2.43.0
+
