@@ -1,4 +1,4 @@
-From ffd5d2b2bff385e24b02913f1c627e5d14701211 Mon Sep 17 00:00:00 2001
+From c8b3279e20b0f9c223211a450692d4a11666ca72 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 7 Dec 2026 02:13:40 +0000
 Subject: [PATCH] feat(widget): vistas previas en el selector de widgets
@@ -16,7 +16,7 @@ Claude-Session: https://claude.ai/code/session_01QnWGto2xh1DjLZtvc1Ymmk
  .../ar/com/premates/PrematesApplication.kt    |   3 +
  .../presentation/widget/BuscarWidget.kt       |   7 ++
  .../presentation/widget/RangoWidget.kt        |   7 ++
- .../presentation/widget/VistasPrevias.kt      |  86 ++++++++++++++++++
+ .../presentation/widget/VistasPrevias.kt      |  87 ++++++++++++++++++
  .../presentation/widget/ZonaWidget.kt         |   7 ++
  .../drawable-nodpi/widget_preview_buscar.png  | Bin 0 -> 297292 bytes
  .../drawable-nodpi/widget_preview_rango.png   | Bin 0 -> 451134 bytes
@@ -24,7 +24,7 @@ Claude-Session: https://claude.ai/code/session_01QnWGto2xh1DjLZtvc1Ymmk
  app/src/main/res/xml/buscar_widget_info.xml   |   4 +-
  app/src/main/res/xml/rango_widget_info.xml    |   4 +-
  app/src/main/res/xml/zona_widget_info.xml     |   4 +-
- 11 files changed, 119 insertions(+), 3 deletions(-)
+ 11 files changed, 120 insertions(+), 3 deletions(-)
  create mode 100644 app/src/main/java/ar/com/premates/presentation/widget/VistasPrevias.kt
  create mode 100644 app/src/main/res/drawable-nodpi/widget_preview_buscar.png
  create mode 100644 app/src/main/res/drawable-nodpi/widget_preview_rango.png
@@ -82,10 +82,10 @@ index dd86521..ff2bcfd 100644
          val MEDIANO = DpSize(200.dp, 150.dp)
 diff --git a/app/src/main/java/ar/com/premates/presentation/widget/VistasPrevias.kt b/app/src/main/java/ar/com/premates/presentation/widget/VistasPrevias.kt
 new file mode 100644
-index 0000000..c1e0d0a
+index 0000000..275c7ef
 --- /dev/null
 +++ b/app/src/main/java/ar/com/premates/presentation/widget/VistasPrevias.kt
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,87 @@
 +package ar.com.premates.presentation.widget
 +
 +import android.content.Context
@@ -161,11 +161,12 @@ index 0000000..c1e0d0a
 +
 +        val manager = GlanceAppWidgetManager(context)
 +        val receptores = listOf(RangoWidgetReceiver::class, BuscarWidgetReceiver::class, ZonaWidgetReceiver::class)
-+        val publicadas = receptores.all { receptor ->
++        // Se intentan los tres aunque falle uno; solo se marca como hecho si salieron todos.
++        val publicadas = receptores.map { receptor ->
 +            runCatching { manager.setWidgetPreviews(receptor) }
 +                .onFailure { Log.w(TAG, "No se pudo publicar la vista previa de ${receptor.simpleName}", it) }
-+                .getOrDefault(false)
-+        }
++                .getOrNull() == GlanceAppWidgetManager.SET_WIDGET_PREVIEWS_RESULT_SUCCESS
++        }.all { it }
 +        if (publicadas) prefs.edit().putString(CLAVE, version).apply()
 +    }
 +
