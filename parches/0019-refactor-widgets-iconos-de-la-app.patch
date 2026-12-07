@@ -1,0 +1,483 @@
+From 0d0496d3227081bdd9f5eb4daecb7322c2590b10 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 7 Dec 2026 02:06:27 +0000
+Subject: [PATCH] =?UTF-8?q?refactor(widget):=20usar=20los=20=C3=ADconos=20?=
+ =?UTF-8?q?de=20la=20app=20en=20los=20widgets?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Los widgets dibujan los mismos íconos de PrematesIcons (Material) que la app,
+pasados a Bitmap, en vez de vectores propios. La hora de actualización va
+junto al reloj del botón de actualizar.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QnWGto2xh1DjLZtvc1Ymmk
+---
+ .../presentation/widget/BuscarWidget.kt       | 22 ++++---
+ .../premates/presentation/widget/IconosApp.kt | 61 ++++++++++++++++++
+ .../presentation/widget/RangoWidget.kt        | 28 ++++++---
+ .../presentation/widget/WidgetEstilo.kt       | 63 ++++++++++++++-----
+ .../presentation/widget/ZonaWidget.kt         | 32 +++++-----
+ .../res/drawable/ic_widget_actualizar.xml     | 11 ----
+ .../main/res/drawable/ic_widget_buscar.xml    | 11 ----
+ .../main/res/drawable/ic_widget_ubicacion.xml | 11 ----
+ .../res/drawable/ic_widget_verificado.xml     | 11 ----
+ 9 files changed, 159 insertions(+), 91 deletions(-)
+ create mode 100644 app/src/main/java/ar/com/premates/presentation/widget/IconosApp.kt
+ delete mode 100644 app/src/main/res/drawable/ic_widget_actualizar.xml
+ delete mode 100644 app/src/main/res/drawable/ic_widget_buscar.xml
+ delete mode 100644 app/src/main/res/drawable/ic_widget_ubicacion.xml
+ delete mode 100644 app/src/main/res/drawable/ic_widget_verificado.xml
+
+diff --git a/app/src/main/java/ar/com/premates/presentation/widget/BuscarWidget.kt b/app/src/main/java/ar/com/premates/presentation/widget/BuscarWidget.kt
+index 3927007..feb49de 100644
+--- a/app/src/main/java/ar/com/premates/presentation/widget/BuscarWidget.kt
++++ b/app/src/main/java/ar/com/premates/presentation/widget/BuscarWidget.kt
+@@ -35,6 +35,7 @@ import androidx.glance.text.FontWeight
+ import androidx.glance.text.Text
+ import androidx.glance.text.TextStyle
+ import ar.com.premates.R
++import ar.com.premates.presentation.ui.components.PrematesIcons
+ import ar.com.premates.domain.model.VistoReciente
+ import kotlinx.serialization.Serializable
+ 
+@@ -109,7 +110,11 @@ private fun BuscarWidgetContenido(ui: BuscarWidgetUi) {
+                 Spacer(GlanceModifier.height(10.dp))
+                 BarraBusqueda()
+                 Spacer(GlanceModifier.height(12.dp))
+-                Etiqueta("Vistos hace poco")
++                Row(verticalAlignment = Alignment.CenterVertically) {
++                    IconoApp(PrematesIcons.Historial, ColorGris, 12.dp)
++                    Spacer(GlanceModifier.width(5.dp))
++                    Etiqueta("Vistos hace poco")
++                }
+                 if (ui.vistos.isEmpty()) SinVistos()
+                 else ui.vistos.forEach { visto ->
+                     Spacer(GlanceModifier.height(6.dp))
+@@ -149,6 +154,8 @@ private fun Marca() {
+         Spacer(GlanceModifier.width(8.dp))
+         Text("PREMATES", style = TextStyle(color = Dorado, fontSize = 12.sp, fontWeight = FontWeight.Bold))
+         Spacer(GlanceModifier.defaultWeight())
++        IconoApp(PrematesIcons.Riot, ColorGris, 14.dp)
++        Spacer(GlanceModifier.width(5.dp))
+         Text("Buscar invocador", style = TextStyle(color = TextoSecundario, fontSize = 11.sp))
+     }
+ }
+@@ -166,12 +173,7 @@ private fun BarraBusqueda() {
+             .clickable(abrirEnApp(context, DestinoWidget.Buscar)),
+         verticalAlignment = Alignment.CenterVertically
+     ) {
+-        Image(
+-            provider = ImageProvider(R.drawable.ic_widget_buscar),
+-            contentDescription = null,
+-            colorFilter = ColorFilter.tint(Dorado),
+-            modifier = GlanceModifier.size(18.dp)
+-        )
++        IconoApp(PrematesIcons.Search, ColorDorado, 18.dp)
+         Spacer(GlanceModifier.width(8.dp))
+         Text(
+             "Nombre#TAG",
+@@ -180,7 +182,11 @@ private fun BarraBusqueda() {
+             modifier = GlanceModifier.defaultWeight()
+         )
+         FormaTenida(R.drawable.widget_pastilla, Dorado, GlanceModifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
+-            Text("LAS", style = TextStyle(color = Fondo, fontSize = 11.sp, fontWeight = FontWeight.Bold))
++            Row(verticalAlignment = Alignment.CenterVertically) {
++                IconoApp(PrematesIcons.Region, ColorFondo, 12.dp)
++                Spacer(GlanceModifier.width(4.dp))
++                Text("LAS", style = TextStyle(color = Fondo, fontSize = 11.sp, fontWeight = FontWeight.Bold))
++            }
+         }
+     }
+ }
+diff --git a/app/src/main/java/ar/com/premates/presentation/widget/IconosApp.kt b/app/src/main/java/ar/com/premates/presentation/widget/IconosApp.kt
+new file mode 100644
+index 0000000..0ad0cbc
+--- /dev/null
++++ b/app/src/main/java/ar/com/premates/presentation/widget/IconosApp.kt
+@@ -0,0 +1,61 @@
++package ar.com.premates.presentation.widget
++
++import android.graphics.Bitmap
++import android.graphics.Canvas
++import android.graphics.Paint
++import android.graphics.Path
++import androidx.compose.ui.graphics.PathFillType
++import androidx.compose.ui.graphics.asAndroidPath
++import androidx.compose.ui.graphics.vector.ImageVector
++import androidx.compose.ui.graphics.vector.VectorGroup
++import androidx.compose.ui.graphics.vector.VectorPath
++import androidx.compose.ui.graphics.vector.toPath
++
++/**
++ * Los widgets usan los mismos íconos que la app ([ar.com.premates.presentation.ui.components.PrematesIcons],
++ * de Material). Glance no dibuja un ImageVector, así que se pasa a un Bitmap del
++ * color pedido. Los íconos de Material son solo rellenos, sin trazos.
++ */
++internal object IconosApp {
++
++    private val cache = HashMap<Triple<String, Int, Int>, Bitmap>()
++
++    fun bitmap(icono: ImageVector, color: Int, ladoPx: Int): Bitmap =
++        cache.getOrPut(Triple(icono.name, color, ladoPx)) { dibujar(icono, color, ladoPx) }
++
++    private fun dibujar(icono: ImageVector, color: Int, ladoPx: Int): Bitmap {
++        val bitmap = Bitmap.createBitmap(ladoPx, ladoPx, Bitmap.Config.ARGB_8888)
++        val canvas = Canvas(bitmap)
++        canvas.scale(ladoPx / icono.viewportWidth, ladoPx / icono.viewportHeight)
++        val pincel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++            this.color = color
++            style = Paint.Style.FILL
++        }
++        dibujarGrupo(icono.root, canvas, pincel)
++        return bitmap
++    }
++
++    private fun dibujarGrupo(grupo: VectorGroup, canvas: Canvas, pincel: Paint) {
++        canvas.save()
++        canvas.translate(grupo.translationX + grupo.pivotX, grupo.translationY + grupo.pivotY)
++        canvas.rotate(grupo.rotation)
++        canvas.scale(grupo.scaleX, grupo.scaleY)
++        canvas.translate(-grupo.pivotX, -grupo.pivotY)
++        grupo.forEach { nodo ->
++            when (nodo) {
++                is VectorGroup -> dibujarGrupo(nodo, canvas, pincel)
++                is VectorPath -> {
++                    val path = nodo.pathData.toPath().asAndroidPath().apply {
++                        fillType = if (nodo.pathFillType == PathFillType.EvenOdd) Path.FillType.EVEN_ODD
++                        else Path.FillType.WINDING
++                    }
++                    val alfaOriginal = pincel.alpha
++                    pincel.alpha = (alfaOriginal * nodo.fillAlpha).toInt()
++                    canvas.drawPath(path, pincel)
++                    pincel.alpha = alfaOriginal
++                }
++            }
++        }
++        canvas.restore()
++    }
++}
+diff --git a/app/src/main/java/ar/com/premates/presentation/widget/RangoWidget.kt b/app/src/main/java/ar/com/premates/presentation/widget/RangoWidget.kt
+index d81fd6f..dd86521 100644
+--- a/app/src/main/java/ar/com/premates/presentation/widget/RangoWidget.kt
++++ b/app/src/main/java/ar/com/premates/presentation/widget/RangoWidget.kt
+@@ -34,6 +34,7 @@ import androidx.glance.text.FontWeight
+ import androidx.glance.text.Text
+ import androidx.glance.text.TextStyle
+ import ar.com.premates.R
++import ar.com.premates.presentation.ui.components.PrematesIcons
+ 
+ /**
+  * Widget de la pantalla de inicio con el rango del usuario (Jetpack Glance).
+@@ -96,7 +97,11 @@ private fun RangoWidgetContenido(ui: RangoWidgetUi) {
+ private fun Mensaje(titulo: String, detalle: String, conBoton: Boolean = true) {
+     Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+         Column(modifier = GlanceModifier.defaultWeight()) {
+-            Etiqueta("Mi rango", Dorado)
++            Row(verticalAlignment = Alignment.CenterVertically) {
++                IconoApp(PrematesIcons.Rank, ColorDorado, 13.dp)
++                Spacer(GlanceModifier.width(5.dp))
++                Etiqueta("Mi rango", Dorado)
++            }
+             Spacer(GlanceModifier.height(4.dp))
+             Text(titulo, style = TextStyle(color = Texto, fontSize = 15.sp, fontWeight = FontWeight.Bold), maxLines = 2)
+             Text(detalle, style = TextStyle(color = TextoSecundario, fontSize = 12.sp), maxLines = 3)
+@@ -161,7 +166,11 @@ private fun RangoGrande(ui: RangoWidgetUi) {
+         Spacer(GlanceModifier.height(10.dp))
+         BloqueRango(ui, tamanioEmblema = 64, compacto = false)
+         Separador()
+-        Etiqueta("Últimas partidas")
++        Row(verticalAlignment = Alignment.CenterVertically) {
++            IconoApp(PrematesIcons.Historial, ColorGris, 12.dp)
++            Spacer(GlanceModifier.width(5.dp))
++            Etiqueta("Últimas partidas")
++        }
+         Spacer(GlanceModifier.height(6.dp))
+         if (ui.partidas.isEmpty()) {
+             Text("Sin partidas recientes", style = TextStyle(color = TextoSecundario, fontSize = 12.sp))
+@@ -202,7 +211,7 @@ private fun Encabezado(ui: RangoWidgetUi) {
+             }
+         }
+         Spacer(GlanceModifier.defaultWeight())
+-        BotonActualizar(ui.actualizando)
++        BotonActualizar(ui.actualizando, ui.actualizado)
+     }
+ }
+ 
+@@ -331,17 +340,18 @@ private fun ChipMain(main: MainUi) {
+     ) {
+         ImagenOInicial(main.icono, main.campeon, Pista, 20.dp, circular = false)
+         Spacer(GlanceModifier.width(6.dp))
+-        Text("Main: ", style = TextStyle(color = TextoSecundario, fontSize = 11.sp))
++        IconoApp(PrematesIcons.Estrella, ColorDorado, 12.dp)
++        Spacer(GlanceModifier.width(3.dp))
++        Text("Main ", style = TextStyle(color = TextoSecundario, fontSize = 11.sp))
+         Text(main.campeon, style = TextStyle(color = Texto, fontSize = 11.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+         Text(" · M${main.maestria} · ${main.puntos}", style = TextStyle(color = Dorado, fontSize = 11.sp), maxLines = 1)
+     }
+ }
+ 
++/** La hora va en el botón de actualizar; acá solo se avisa si la última vez falló. */
+ @Composable
+ private fun PieActualizado(ui: RangoWidgetUi) {
+-    Text(
+-        text = if (ui.error != null) "Sin actualizar · ${ui.actualizado}" else ui.actualizado,
+-        style = TextStyle(color = TextoSecundario, fontSize = 10.sp),
+-        maxLines = 1
+-    )
++    if (ui.error != null) {
++        Text("Sin actualizar", style = TextStyle(color = TextoSecundario, fontSize = 10.sp), maxLines = 1)
++    }
+ }
+diff --git a/app/src/main/java/ar/com/premates/presentation/widget/WidgetEstilo.kt b/app/src/main/java/ar/com/premates/presentation/widget/WidgetEstilo.kt
+index 9034ad6..1dadc3f 100644
+--- a/app/src/main/java/ar/com/premates/presentation/widget/WidgetEstilo.kt
++++ b/app/src/main/java/ar/com/premates/presentation/widget/WidgetEstilo.kt
+@@ -19,6 +19,13 @@ import androidx.compose.ui.unit.sp
+ import androidx.glance.background
+ import androidx.glance.layout.Alignment
+ import androidx.glance.layout.Box
++import androidx.glance.layout.Row
++import androidx.glance.layout.padding
++import androidx.glance.layout.width
++import androidx.glance.LocalContext
++import androidx.compose.ui.graphics.toArgb
++import androidx.compose.ui.graphics.vector.ImageVector
++import ar.com.premates.presentation.ui.components.PrematesIcons
+ import androidx.glance.layout.ContentScale
+ import androidx.glance.layout.Spacer
+ import androidx.glance.layout.fillMaxSize
+@@ -37,13 +44,18 @@ import androidx.glance.color.ColorProvider as colorDiaYNoche
+ // ── Colores del tema oscuro de Premates (iguales de día y de noche) ─────────
+ internal fun color(c: Color): ColorProvider = colorDiaYNoche(day = c, night = c)
+ 
+-internal val Fondo = color(Color(0xFF1A1A2E))
++internal val ColorDorado = Color(0xFFC89B3C)
++internal val ColorAzul = Color(0xFF5B8DD9)
++internal val ColorGris = Color(0xFF9A96A8)
++internal val ColorFondo = Color(0xFF1A1A2E)
++
++internal val Fondo = color(ColorFondo)
+ internal val FondoElevado = color(Color(0xFF26264A))
+-internal val Dorado = color(Color(0xFFC89B3C))
+-internal val Victoria = color(Color(0xFF5B8DD9))
++internal val Dorado = color(ColorDorado)
++internal val Victoria = color(ColorAzul)
+ internal val Derrota = color(Color(0xFF5A5A6E))
+ internal val Texto = color(Color(0xFFE6DEFF))
+-internal val TextoSecundario = color(Color(0xFF9A96A8))
++internal val TextoSecundario = color(ColorGris)
+ internal val Pista = color(Color(0xFF2E2E48))
+ internal val Linea = color(Color(0x14FFFFFF))
+ internal val DoradoSuave = color(Color(0x26C89B3C))
+@@ -139,20 +151,43 @@ internal fun Separador() {
+     Spacer(GlanceModifier.height(8.dp))
+ }
+ 
+-/** Botón de recargar: pide una actualización de todos los widgets. */
++/** Un ícono de [PrematesIcons] (los mismos que usa la app), pintado de [color]. */
+ @Composable
+-internal fun BotonActualizar(actualizando: Boolean = false) {
++internal fun IconoApp(icono: ImageVector, color: Color, tamanio: Dp, descripcion: String? = null) {
++    val densidad = LocalContext.current.resources.displayMetrics.density
++    Image(
++        provider = ImageProvider(IconosApp.bitmap(icono, color.toArgb(), (tamanio.value * densidad).toInt().coerceAtLeast(1))),
++        contentDescription = descripcion,
++        modifier = GlanceModifier.size(tamanio)
++    )
++}
++
++/**
++ * Hora de la última actualización con el reloj de la app. Tocarla pide una
++ * actualización de todos los widgets.
++ */
++@Composable
++internal fun BotonActualizar(actualizando: Boolean = false, hora: String = "") {
+     FormaTenida(
+-        forma = R.drawable.widget_circulo,
++        forma = R.drawable.widget_pastilla,
+         color = DoradoSuave,
+-        modifier = GlanceModifier.size(28.dp).clickable(actionRunCallback<ActualizarWidgetsAction>())
++        modifier = GlanceModifier
++            .padding(horizontal = 8.dp, vertical = 4.dp)
++            .clickable(actionRunCallback<ActualizarWidgetsAction>())
+     ) {
+-        Image(
+-            provider = ImageProvider(R.drawable.ic_widget_actualizar),
+-            contentDescription = if (actualizando) "Actualizando" else "Actualizar",
+-            colorFilter = ColorFilter.tint(if (actualizando) TextoSecundario else Dorado),
+-            modifier = GlanceModifier.size(16.dp)
+-        )
++        Row(verticalAlignment = Alignment.CenterVertically) {
++            IconoApp(
++                PrematesIcons.TodoElTiempo,
++                if (actualizando) ColorGris else ColorDorado,
++                13.dp,
++                if (actualizando) "Actualizando" else "Actualizar"
++            )
++            val texto = if (actualizando) "…" else hora
++            if (texto.isNotEmpty()) {
++                Spacer(GlanceModifier.width(4.dp))
++                Text(texto, style = TextStyle(color = if (actualizando) TextoSecundario else Dorado, fontSize = 10.sp))
++            }
++        }
+     }
+ }
+ 
+diff --git a/app/src/main/java/ar/com/premates/presentation/widget/ZonaWidget.kt b/app/src/main/java/ar/com/premates/presentation/widget/ZonaWidget.kt
+index d9d3ddc..55d2340 100644
+--- a/app/src/main/java/ar/com/premates/presentation/widget/ZonaWidget.kt
++++ b/app/src/main/java/ar/com/premates/presentation/widget/ZonaWidget.kt
+@@ -34,6 +34,7 @@ import androidx.glance.text.FontWeight
+ import androidx.glance.text.Text
+ import androidx.glance.text.TextStyle
+ import ar.com.premates.R
++import ar.com.premates.presentation.ui.components.PrematesIcons
+ import ar.com.premates.domain.model.EstadoResumenZona
+ import kotlinx.serialization.Serializable
+ import java.text.SimpleDateFormat
+@@ -164,7 +165,7 @@ private fun ZonaChica(ui: ZonaWidgetUi) {
+                 Text("jugando cerca", style = TextStyle(color = TextoSecundario, fontSize = 11.sp), maxLines = 1)
+             }
+         } else {
+-            IconoUbicacion(TextoSecundario)
++            IconoUbicacion(enZona = false)
+             Spacer(GlanceModifier.width(8.dp))
+             Text("Fuera de zona", style = TextStyle(color = Texto, fontSize = 13.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+         }
+@@ -175,7 +176,7 @@ private fun ZonaChica(ui: ZonaWidgetUi) {
+ private fun Encabezado(ui: ZonaWidgetUi) {
+     val enZona = ui.tipo == ZonaWidgetUi.Tipo.EN_ZONA
+     Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+-        IconoUbicacion(if (enZona) Victoria else TextoSecundario)
++        IconoUbicacion(enZona)
+         Spacer(GlanceModifier.width(6.dp))
+         Etiqueta(if (enZona) ui.categoria.ifBlank { "Zona" } else "Mi zona")
+         Spacer(GlanceModifier.defaultWeight())
+@@ -188,7 +189,7 @@ private fun Encabezado(ui: ZonaWidgetUi) {
+                 }
+             }
+         } else {
+-            BotonActualizar(ui.actualizando)
++            BotonActualizar(ui.actualizando, ui.actualizado)
+         }
+     }
+ }
+@@ -206,7 +207,11 @@ private fun Dentro(ui: ZonaWidgetUi, grande: Boolean) {
+                     if (ui.otros == 1) "jugador más" else "jugadores más",
+                     style = TextStyle(color = Texto, fontSize = 13.sp)
+                 )
+-                Text("activos ahora", style = TextStyle(color = TextoSecundario, fontSize = 11.sp))
++                Row(verticalAlignment = Alignment.CenterVertically) {
++                    IconoApp(PrematesIcons.Nearby, ColorGris, 12.dp)
++                    Spacer(GlanceModifier.width(4.dp))
++                    Text("activos ahora", style = TextStyle(color = TextoSecundario, fontSize = 11.sp))
++                }
+             }
+         } else {
+             Text(textoOtros(null), style = TextStyle(color = TextoSecundario, fontSize = 13.sp), maxLines = 2)
+@@ -248,12 +253,7 @@ private fun FilaJugador(jugador: JugadorUi) {
+         Text(jugador.nombre, style = TextStyle(color = Texto, fontSize = 12.sp), maxLines = 1)
+         if (jugador.verificado) {
+             Spacer(GlanceModifier.width(4.dp))
+-            Image(
+-                provider = ImageProvider(R.drawable.ic_widget_verificado),
+-                contentDescription = "Verificado",
+-                colorFilter = ColorFilter.tint(Victoria),
+-                modifier = GlanceModifier.size(13.dp)
+-            )
++            IconoApp(PrematesIcons.Listo, ColorAzul, 13.dp, "Verificado")
+         }
+     }
+ }
+@@ -284,12 +284,12 @@ private fun Fuera(ui: ZonaWidgetUi, grande: Boolean) {
+     }
+ }
+ 
++/** Ubicación encendida (en una zona) o apagada (afuera), como en la pantalla de permisos. */
+ @Composable
+-private fun IconoUbicacion(color: androidx.glance.unit.ColorProvider) {
+-    Image(
+-        provider = ImageProvider(R.drawable.ic_widget_ubicacion),
+-        contentDescription = null,
+-        colorFilter = ColorFilter.tint(color),
+-        modifier = GlanceModifier.size(16.dp)
++private fun IconoUbicacion(enZona: Boolean) {
++    IconoApp(
++        if (enZona) PrematesIcons.Ubicacion else PrematesIcons.UbicacionApagada,
++        if (enZona) ColorAzul else ColorGris,
++        16.dp
+     )
+ }
+diff --git a/app/src/main/res/drawable/ic_widget_actualizar.xml b/app/src/main/res/drawable/ic_widget_actualizar.xml
+deleted file mode 100644
+index da594b4..0000000
+--- a/app/src/main/res/drawable/ic_widget_actualizar.xml
++++ /dev/null
+@@ -1,11 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<!-- Ícono "refresh" de Material para el botón del widget de rango. -->
+-<vector xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:width="24dp"
+-    android:height="24dp"
+-    android:viewportWidth="24"
+-    android:viewportHeight="24">
+-    <path
+-        android:fillColor="#FFFFFFFF"
+-        android:pathData="M17.65,6.35C16.2,4.9 14.21,4 12,4c-4.42,0 -7.99,3.58 -7.99,8s3.57,8 7.99,8c3.73,0 6.84,-2.55 7.73,-6h-2.08c-0.82,2.33 -3.04,4 -5.65,4 -3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6c1.66,0 3.14,0.69 4.22,1.78L13,11h7V4l-2.35,2.35z" />
+-</vector>
+diff --git a/app/src/main/res/drawable/ic_widget_buscar.xml b/app/src/main/res/drawable/ic_widget_buscar.xml
+deleted file mode 100644
+index 80e71f5..0000000
+--- a/app/src/main/res/drawable/ic_widget_buscar.xml
++++ /dev/null
+@@ -1,11 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<!-- Ícono "search" de Material para el widget de búsqueda rápida. -->
+-<vector xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:width="24dp"
+-    android:height="24dp"
+-    android:viewportWidth="24"
+-    android:viewportHeight="24">
+-    <path
+-        android:fillColor="#FFFFFFFF"
+-        android:pathData="M15.5,14h-0.79l-0.28,-0.27C15.41,12.59 16,11.11 16,9.5 16,5.91 13.09,3 9.5,3S3,5.91 3,9.5 5.91,16 9.5,16c1.61,0 3.09,-0.59 4.23,-1.57l0.27,0.28v0.79l5,4.99L20.49,19l-4.99,-5zM9.5,14C7.01,14 5,11.99 5,9.5S7.01,5 9.5,5 14,7.01 14,9.5 11.99,14 9.5,14z" />
+-</vector>
+diff --git a/app/src/main/res/drawable/ic_widget_ubicacion.xml b/app/src/main/res/drawable/ic_widget_ubicacion.xml
+deleted file mode 100644
+index bf6cdc4..0000000
+--- a/app/src/main/res/drawable/ic_widget_ubicacion.xml
++++ /dev/null
+@@ -1,11 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<!-- Ícono "place" de Material para el widget de zona. -->
+-<vector xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:width="24dp"
+-    android:height="24dp"
+-    android:viewportWidth="24"
+-    android:viewportHeight="24">
+-    <path
+-        android:fillColor="#FFFFFFFF"
+-        android:pathData="M12,2C8.13,2 5,5.13 5,9c0,5.25 7,13 7,13s7,-7.75 7,-13c0,-3.87 -3.13,-7 -7,-7zM12,11.5c-1.38,0 -2.5,-1.12 -2.5,-2.5s1.12,-2.5 2.5,-2.5 2.5,1.12 2.5,2.5 -1.12,2.5 -2.5,2.5z" />
+-</vector>
+diff --git a/app/src/main/res/drawable/ic_widget_verificado.xml b/app/src/main/res/drawable/ic_widget_verificado.xml
+deleted file mode 100644
+index d0c5803..0000000
+--- a/app/src/main/res/drawable/ic_widget_verificado.xml
++++ /dev/null
+@@ -1,11 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<!-- Ícono "verified" de Material: Riot ID verificado (HU-19). -->
+-<vector xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:width="24dp"
+-    android:height="24dp"
+-    android:viewportWidth="24"
+-    android:viewportHeight="24">
+-    <path
+-        android:fillColor="#FFFFFFFF"
+-        android:pathData="M23,12l-2.44,-2.79l0.34,-3.69l-3.61,-0.82L15.4,1.5L12,2.96L8.6,1.5L6.71,4.69L3.1,5.5L3.44,9.2L1,12l2.44,2.79l-0.34,3.7l3.61,0.82L8.6,22.5l3.4,-1.47l3.4,1.46l1.89,-3.19l3.61,-0.82l-0.34,-3.69L23,12zM10.09,16.72l-3.8,-3.81l1.48,-1.48l2.32,2.33l5.85,-5.87l1.48,1.48L10.09,16.72z" />
+-</vector>
+-- 
+2.43.0
+
